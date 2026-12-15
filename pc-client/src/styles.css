@@ -1,0 +1,651 @@
+/* ==========================================================================
+   AI Desktop Pet — PC Digital Twin Styles
+   Transparent frameless desktop overlay + dark-glass UI components
+   ========================================================================== */
+
+:root {
+  --pet-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --pet-font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, monospace;
+
+  --pet-glass-bg: rgba(15, 20, 32, 0.82);
+  --pet-glass-bg-elevated: rgba(20, 27, 44, 0.92);
+  --pet-glass-bg-hover: rgba(38, 49, 76, 0.88);
+  --pet-glass-border: rgba(148, 163, 184, 0.22);
+  --pet-glass-border-strong: rgba(148, 163, 184, 0.36);
+  --pet-glass-shadow: 0 12px 32px rgba(2, 6, 23, 0.45);
+
+  --pet-text: #f1f5f9;
+  --pet-text-muted: #94a3b8;
+  --pet-text-dim: #64748b;
+
+  --pet-accent: #60a5fa;
+  --pet-accent-soft: rgba(96, 165, 250, 0.18);
+  --pet-success: #34d399;
+  --pet-warning: #fbbf24;
+  --pet-danger: #f87171;
+  --pet-danger-soft: rgba(248, 113, 113, 0.18);
+
+  --pet-radius-sm: 8px;
+  --pet-radius-md: 12px;
+  --pet-radius-lg: 16px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--pet-font-sans);
+  color: var(--pet-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* --------------------------------------------------------------------------
+   Top-level App Stage
+   -------------------------------------------------------------------------- */
+
+.pet-app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  background: transparent;
+  pointer-events: none;
+}
+
+.pet-stage {
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  pointer-events: none;
+}
+
+.pet-canvas-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.pet-canvas {
+  display: block;
+  background: transparent;
+  touch-action: none;
+}
+
+/* Subtle connection status pill */
+.pet-status-badge {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--pet-glass-bg);
+  border: 1px solid var(--pet-glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--pet-text-muted);
+  pointer-events: auto;
+}
+
+.pet-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pet-text-dim);
+  flex-shrink: 0;
+}
+
+.pet-status-dot.is-connected {
+  background: var(--pet-success);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+}
+
+.pet-status-dot.is-connecting,
+.pet-status-dot.is-reconnecting {
+  background: var(--pet-warning);
+  animation: pet-pulse 1.2s ease-in-out infinite;
+}
+
+.pet-status-dot.is-disconnected {
+  background: var(--pet-danger);
+}
+
+/* --------------------------------------------------------------------------
+   Speech Bubble (Dark-Glass Floating Dialog)
+   -------------------------------------------------------------------------- */
+
+.speech-bubble {
+  position: relative;
+  max-width: 340px;
+  min-width: 120px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--pet-radius-lg);
+  background: var(--pet-glass-bg);
+  border: 1px solid var(--pet-glass-border);
+  box-shadow: var(--pet-glass-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--pet-text);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+  pointer-events: auto;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.speech-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--pet-glass-bg);
+  border-right: 1px solid var(--pet-glass-border);
+  border-bottom: 1px solid var(--pet-glass-border);
+}
+
+.speech-bubble--visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.speech-bubble--hidden {
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  pointer-events: none;
+}
+
+.speech-bubble--thinking {
+  border-color: rgba(96, 165, 250, 0.42);
+}
+
+.speech-bubble--l1 {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.speech-bubble--l2 {
+  border-color: rgba(96, 165, 250, 0.36);
+}
+
+.speech-bubble__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 10px;
+  color: var(--pet-text-muted);
+}
+
+.speech-bubble__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--pet-accent-soft);
+  color: var(--pet-accent);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.speech-bubble__text {
+  margin: 0;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.speech-bubble__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+}
+
+.speech-bubble__dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pet-accent);
+  animation: pet-thinking-bounce 1.2s ease-in-out infinite;
+}
+
+.speech-bubble__dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.speech-bubble__dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+/* --------------------------------------------------------------------------
+   Context Menu (Right-Click Menu)
+   -------------------------------------------------------------------------- */
+
+.context-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 190px;
+  padding: 6px;
+  border-radius: var(--pet-radius-md);
+  background: var(--pet-glass-bg-elevated);
+  border: 1px solid var(--pet-glass-border-strong);
+  box-shadow: var(--pet-glass-shadow);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  pointer-events: auto;
+  animation: pet-fade-in 120ms ease-out;
+}
+
+.context-menu__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--pet-radius-sm);
+  background: transparent;
+  color: var(--pet-text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.context-menu__item:hover {
+  background: var(--pet-glass-bg-hover);
+}
+
+.context-menu__item--active {
+  color: var(--pet-accent);
+  background: var(--pet-accent-soft);
+}
+
+.context-menu__item--danger {
+  color: var(--pet-danger);
+}
+
+.context-menu__item--danger:hover {
+  background: var(--pet-danger-soft);
+}
+
+.context-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--pet-glass-border);
+}
+
+.context-menu__shortcut {
+  font-size: 10px;
+  color: var(--pet-text-dim);
+  font-family: var(--pet-font-mono);
+}
+
+/* --------------------------------------------------------------------------
+   Collapsible Debug Hardware Simulator Panel
+   -------------------------------------------------------------------------- */
+
+.debug-panel {
+  width: calc(100% - 16px);
+  max-width: 404px;
+  margin: 0 8px 8px;
+  border-radius: var(--pet-radius-md);
+  background: var(--pet-glass-bg-elevated);
+  border: 1px solid var(--pet-glass-border-strong);
+  box-shadow: var(--pet-glass-shadow);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--pet-text);
+  font-size: 12px;
+  pointer-events: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.debug-panel--collapsed {
+  max-height: 36px;
+}
+
+.debug-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--pet-glass-border);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.debug-panel--collapsed .debug-panel__header {
+  border-bottom: none;
+}
+
+.debug-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pet-text);
+  margin: 0;
+}
+
+.debug-panel__toggle {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--pet-glass-border);
+  background: rgba(30, 41, 59, 0.65);
+  color: var(--pet-text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.debug-panel__toggle:hover {
+  background: var(--pet-glass-bg-hover);
+  color: var(--pet-text);
+}
+
+.debug-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.debug-panel__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.debug-panel__section-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--pet-text-muted);
+}
+
+.debug-panel__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.debug-panel__stat {
+  padding: 6px 8px;
+  border-radius: var(--pet-radius-sm);
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--pet-glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.debug-panel__stat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+}
+
+.debug-panel__bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.debug-panel__bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--pet-accent);
+  transition: width 220ms ease;
+}
+
+.debug-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.debug-panel__btn {
+  padding: 5px 9px;
+  border-radius: var(--pet-radius-sm);
+  border: 1px solid var(--pet-glass-border);
+  background: rgba(30, 41, 59, 0.72);
+  color: var(--pet-text);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.debug-panel__btn:hover:not(:disabled) {
+  background: var(--pet-glass-bg-hover);
+  border-color: var(--pet-glass-border-strong);
+}
+
+.debug-panel__btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.debug-panel__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.debug-panel__btn--primary {
+  background: var(--pet-accent-soft);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #bfdbfe;
+}
+
+.debug-panel__btn--warning {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.debug-panel__btn--danger {
+  background: var(--pet-danger-soft);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.debug-panel__btn--active {
+  background: rgba(52, 211, 153, 0.18);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: #a7f3d0;
+}
+
+.debug-panel__input-row {
+  display: flex;
+  gap: 6px;
+}
+
+.debug-panel__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: var(--pet-radius-sm);
+  border: 1px solid var(--pet-glass-border);
+  background: rgba(15, 23, 42, 0.75);
+  color: var(--pet-text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.debug-panel__input:focus {
+  border-color: var(--pet-accent);
+}
+
+.debug-panel__input::placeholder {
+  color: var(--pet-text-dim);
+}
+
+.debug-panel__log-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.debug-panel__log-list {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--pet-radius-sm);
+  background: rgba(2, 6, 23, 0.68);
+  border: 1px solid var(--pet-glass-border);
+  font-family: var(--pet-font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.debug-panel__log-entry {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr;
+  gap: 6px;
+  padding: 2px 3px;
+  border-radius: 4px;
+}
+
+.debug-panel__log-entry:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.debug-panel__log-dir {
+  font-weight: 700;
+}
+
+.debug-panel__log-entry--in .debug-panel__log-dir {
+  color: var(--pet-success);
+}
+
+.debug-panel__log-entry--out .debug-panel__log-dir {
+  color: var(--pet-accent);
+}
+
+.debug-panel__log-time {
+  color: var(--pet-text-dim);
+}
+
+.debug-panel__log-type {
+  color: var(--pet-warning);
+  font-weight: 600;
+}
+
+.debug-panel__log-summary {
+  color: var(--pet-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Custom subtle scrollbars */
+.debug-panel__body::-webkit-scrollbar,
+.debug-panel__log-list::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.debug-panel__body::-webkit-scrollbar-track,
+.debug-panel__log-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.debug-panel__body::-webkit-scrollbar-thumb,
+.debug-panel__log-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+}
+
+/* --------------------------------------------------------------------------
+   Keyframes
+   -------------------------------------------------------------------------- */
+
+@keyframes pet-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes pet-thinking-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes pet-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

@@ -1,0 +1,1171 @@
+/**
+ * AI Desktop Pet — Top-Level PC Digital Twin Application
+ *
+ * Wires together:
+ * - `PetWsClient` lifecycle (connect/disconnect/reconnect, hello_ack/state_sync/intent/audio/log)
+ * - P1 `PcmAudioPlayer` & `PcmMicRecorder` streaming 16kHz PCM voice loop & <10ms Barge-in mute
+ * - Deterministic `protocol.md §3.5` intent reducer (`applyIntentFrame` / `applyLocalAbort`)
+ *   preserving L1-during-L2 coexistence and barge-in anti-race filtering
+ * - P1 Rust `env_monitor.rs` platform listeners (`pet://dnd_changed`, `pet://system_idle`)
+ *   forwarding verbatim to `os_monitor` WebSocket events
+ * - Transparent floating stage with `<SpeechBubble />` + `<PetCanvas />`
+ * - Dynamic Tauri click-through coordination respecting `pet://click_through_lock_changed`
+ *   and guaranteeing click-through is never enabled while interactive UI is hovered/open
+ * - Right-click context menu & keyboard shortcuts (`Ctrl+Shift+D` / `Alt+D`)
+ * - Collapsible `<DebugPanel />` hardware simulator & voice controls
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+} from "react";
+import { DebugPanel } from "./debug/DebugPanel";
+import {
+  PET_PLATFORM_EVENTS,
+  tauriBridge,
+  type PlatformClickThroughLockPayload,
+  type UnlistenFn,
+} from "./platform/tauriBridge";
+import {
+  DEFAULT_PET_CANVAS_HEIGHT,
+  DEFAULT_PET_CANVAS_WIDTH,
+  DEFAULT_PET_HEAD_INTENSITY,
+  PetCanvas,
+} from "./renderer/PetCanvas";
+import { SpeechBubble } from "./renderer/SpeechBubble";
+import {
+  DEFAULT_PET_STATE,
+  extractStateSnapshot,
+  type AbortReason,
+  type AudioEndFrame,
+  type EventName,
+  type EventPayload,
+  type PetStateSnapshot,
+  type WsConnectionStatus,
+  type WsLogEntry,
+} from "./types/protocol";
+import {
+  PCM_20MS_BYTES,
+  PCM_CHANNELS,
+  PCM_SAMPLE_RATE,
+  PcmAudioPlayer,
+  PcmMicRecorder,
+  generateSyntheticTestSpeechPcm,
+  slicePcmIntoFrames,
+} from "./ws/audio";
+import {
+  PetWsClient,
+  applyIntentFrame,
+  applyLocalAbort,
+  createInitialIntentState,
+  type IntentTurnState,
+} from "./ws/client";
+
+export const MAX_LOG_ENTRIES = 200;
+const SIMULATED_SPEECH_DURATION_MS = 320;
+
+const COMPACT_CANVAS_WIDTH = 176;
+const COMPACT_CANVAS_HEIGHT = 152;
+const CONTEXT_MENU_ESTIMATED_WIDTH = 220;
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 224;
+const CONTEXT_MENU_MARGIN_PX = 8;
+
+const CONNECTION_STATUS_LABELS: Record<WsConnectionStatus, string> = {
+  connected: "已连接",
+  connecting: "连接中",
+  reconnecting: "重连中",
+  disconnected: "未连接",
+};
+
+const STATUS_BADGE_BUTTON_STYLE: CSSProperties = {
+  cursor: "pointer",
+  fontFamily: "inherit",
+};
+
+const STATUS_LOCK_TAG_STYLE: CSSProperties = {
+  color: "var(--pet-warning)",
+  fontWeight: 600,
+};
+
+const DEBUG_PANEL_HOST_STYLE: CSSProperties = {
+  width: "100%",
+  display: "flex",
+  justifyContent: "center",
+  flexShrink: 0,
+  pointerEvents: "none",
+};
+
+export interface AppProps {
+  /** Optional pre-configured client instance (useful for testing or custom wiring). */
+  client?: PetWsClient;
+  /** Optional WebSocket URL override when instantiating the default client. */
+  wsUrl?: string;
+}
+
+export interface ClickThroughSignals {
+  clickThroughLocked: boolean;
+  isHoveringCharacter: boolean;
+  isHoveringBubble: boolean;
+  isHoveringDebugPanel: boolean;
+  isHoveringContextMenu: boolean;
+  isHoveringStatusBadge: boolean;
+  isContextMenuOpen: boolean;
+  isDebugPanelOpen: boolean;
+}
+
+export interface ContextMenuPosition {
+  x: number;
+  y: number;
+}
+
+/**
+ * Computes whether the transparent Tauri overlay window should ignore OS cursor events.
+ *
+ * Safety invariants:
+ * 1. Tray "Click-Through Lock" (`clickThroughLocked === true`) always wins -> `true`.
+ * 2. Otherwise, click-through is NEVER enabled while the character, speech bubble,
+ *    status badge, context menu, or DebugPanel is hovered or open -> `false`.
+ */
+export function computeClickThroughIgnore(signals: ClickThroughSignals): boolean {
+  if (signals.clickThroughLocked) {
+    return true;
+  }
+
+  const interactiveActive =
+    signals.isHoveringCharacter ||
+    signals.isHoveringBubble ||
+    signals.isHoveringDebugPanel ||
+    signals.isHoveringContextMenu ||
+    signals.isHoveringStatusBadge ||
+    signals.isContextMenuOpen ||
+    signals.isDebugPanelOpen;
+
+  return !interactiveActive;
+}
+
+/** Clamps a floating context menu coordinate inside the current viewport bounds. */
+export function clampMenuPosition(
+  x: number,
+  y: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): ContextMenuPosition {
+  const maxX = Math.max(
+    CONTEXT_MENU_MARGIN_PX,
+    viewportWidth - CONTEXT_MENU_ESTIMATED_WIDTH - CONTEXT_MENU_MARGIN_PX,
+  );
+  const maxY = Math.max(
+    CONTEXT_MENU_MARGIN_PX,
+    viewportHeight - CONTEXT_MENU_ESTIMATED_HEIGHT - CONTEXT_MENU_MARGIN_PX,
+  );
+  return {
+    x: Math.max(CONTEXT_MENU_MARGIN_PX, Math.min(x, maxX)),
+    y: Math.max(CONTEXT_MENU_MARGIN_PX, Math.min(y, maxY)),
+  };
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+export interface OsMonitorBridge {
+  listenDndChanged: typeof tauriBridge.listenDndChanged;
+  listenSystemIdle: typeof tauriBridge.listenSystemIdle;
+}
+
+/**
+ * Subscribes to Rust `env_monitor.rs` events (`pet://dnd_changed`, `pet://system_idle`)
+ * with React StrictMode-safe async cleanup and forwards them verbatim to `PetWsClient`
+ * as `os_monitor` WebSocket events.
+ */
+export function bindOsMonitorEvents(
+  client: PetWsClient,
+  bridge: OsMonitorBridge = tauriBridge,
+): UnlistenFn {
+  let disposed = false;
+  let unlistenDnd: UnlistenFn | null = null;
+  let unlistenIdle: UnlistenFn | null = null;
+
+  void bridge
+    .listenDndChanged((payload) => {
+      if (disposed) {
+        return;
+      }
+      client.sendEvent(
+        "dnd_changed",
+        "os_monitor",
+        {
+          enabled: payload.enabled,
+          reason: payload.reason,
+        },
+        payload.timestamp > 0 ? payload.timestamp : undefined,
+      );
+    })
+    .then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenDnd = fn;
+      }
+    });
+
+  void bridge
+    .listenSystemIdle((payload) => {
+      if (disposed) {
+        return;
+      }
+      client.sendEvent(
+        "system_idle",
+        "os_monitor",
+        {
+          enabled: payload.enabled,
+          idle_seconds: payload.idle_seconds,
+        },
+        payload.timestamp > 0 ? payload.timestamp : undefined,
+      );
+    })
+    .then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenIdle = fn;
+      }
+    });
+
+  return () => {
+    disposed = true;
+    unlistenDnd?.();
+    unlistenIdle?.();
+  };
+}
+
+export interface AudioEndFlushContext {
+  activeAudioTurnId: string | null;
+  activeL2TurnId: string | null;
+  lastPlayedAudioTurnId?: string | null;
+}
+
+/**
+ * Determines whether an inbound `audio_end` frame should flush the local
+ * `PcmAudioPlayer`. Only `"aborted"` and `"error"` reasons flush playback,
+ * and a stale `audio_end(T1, aborted)` arriving after a newer turn `T2` has
+ * started (or is still playing out) must never silence `T2`.
+ */
+export function shouldFlushOnAudioEnd(
+  frame: AudioEndFrame,
+  context: AudioEndFlushContext,
+): boolean {
+  if (frame.reason !== "aborted" && frame.reason !== "error") {
+    return false;
+  }
+
+  const endTurnId = frame.turn_id ?? null;
+  if (endTurnId === null) {
+    return true;
+  }
+
+  if (
+    context.activeAudioTurnId !== null &&
+    context.activeAudioTurnId !== endTurnId
+  ) {
+    return false;
+  }
+  if (
+    context.activeL2TurnId !== null &&
+    context.activeL2TurnId !== endTurnId
+  ) {
+    return false;
+  }
+  if (
+    context.lastPlayedAudioTurnId != null &&
+    context.lastPlayedAudioTurnId !== endTurnId
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
+  const [client] = useState<PetWsClient>(
+    () =>
+      injectedClient ??
+      new PetWsClient({
+        ...(wsUrl ? { url: wsUrl } : {}),
+        maxLogEntries: MAX_LOG_ENTRIES,
+      }),
+  );
+
+  const [connectionStatus, setConnectionStatus] = useState<WsConnectionStatus>(() =>
+    client.getStatus(),
+  );
+  const [petState, setPetState] = useState<PetStateSnapshot>(() => ({
+    ...DEFAULT_PET_STATE,
+    online_devices: [...DEFAULT_PET_STATE.online_devices],
+  }));
+  const petStateRef = useRef<PetStateSnapshot>(petState);
+  petStateRef.current = petState;
+
+  const [intentState, setIntentState] = useState<IntentTurnState>(() =>
+    createInitialIntentState(DEFAULT_PET_STATE.current_emotion),
+  );
+  const intentStateRef = useRef<IntentTurnState>(intentState);
+  intentStateRef.current = intentState;
+
+  const [bubbleMessageKey, setBubbleMessageKey] = useState(0);
+  const [logs, setLogs] = useState<WsLogEntry[]>(() =>
+    client.getLogs().slice(-MAX_LOG_ENTRIES),
+  );
+
+  // P1 live voice playback / capture state
+  const [isRecording, setIsRecording] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  // Overlay UI & native desktop state
+  const [isDebugPanelOpen, setIsDebugPanelOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuPosition | null>(null);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+  const [clickThroughLocked, setClickThroughLocked] = useState(false);
+
+  // Interactive hover signals for safe click-through coordination
+  const [isHoveringCharacter, setIsHoveringCharacter] = useState(false);
+  const [isHoveringBubble, setIsHoveringBubble] = useState(false);
+  const [isHoveringDebugPanel, setIsHoveringDebugPanel] = useState(false);
+  const [isHoveringContextMenu, setIsHoveringContextMenu] = useState(false);
+  const [isHoveringStatusBadge, setIsHoveringStatusBadge] = useState(false);
+
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const lastAppliedClickThroughRef = useRef<boolean | null>(null);
+
+  // P1 audio engine & uplink stream tracking refs
+  const audioPlayerRef = useRef<PcmAudioPlayer | null>(null);
+  const micRecorderRef = useRef<PcmMicRecorder | null>(null);
+  const lastPlayedAudioTurnIdRef = useRef<string | null>(null);
+  const voiceCaptureActiveRef = useRef(false);
+  const uplinkStreamOpenRef = useRef(false);
+  const captureAttemptSeqRef = useRef(0);
+
+  // 1a. Manage PcmAudioPlayer & PcmMicRecorder lifecycle (StrictMode-safe)
+  useEffect(() => {
+    const player = new PcmAudioPlayer({
+      sampleRate: PCM_SAMPLE_RATE,
+      onPlayingChange: (playing) => {
+        if (!playing) {
+          lastPlayedAudioTurnIdRef.current = null;
+        }
+        setIsSpeaking(playing);
+      },
+      onError: (err) => {
+        console.warn("[App] PcmAudioPlayer error:", err.message);
+        setVoiceError(err.message);
+      },
+    });
+
+    const recorder = new PcmMicRecorder({
+      chunkBytes: PCM_20MS_BYTES,
+      targetSampleRate: PCM_SAMPLE_RATE,
+      onChunk: (chunk) => {
+        if (uplinkStreamOpenRef.current) {
+          client.sendBinary(chunk);
+        }
+      },
+      onRecordingChange: (recording) => {
+        setIsRecording(recording);
+      },
+      onError: (err) => {
+        console.warn("[App] PcmMicRecorder error:", err.message);
+        setVoiceError(err.message);
+      },
+    });
+
+    audioPlayerRef.current = player;
+    micRecorderRef.current = recorder;
+
+    return () => {
+      voiceCaptureActiveRef.current = false;
+      lastPlayedAudioTurnIdRef.current = null;
+      captureAttemptSeqRef.current += 1;
+      recorder.dispose();
+      if (uplinkStreamOpenRef.current) {
+        uplinkStreamOpenRef.current = false;
+        client.sendAudioEnd({ turn_id: null, reason: "aborted" });
+      }
+      player.dispose();
+      if (audioPlayerRef.current === player) {
+        audioPlayerRef.current = null;
+      }
+      if (micRecorderRef.current === recorder) {
+        micRecorderRef.current = null;
+      }
+      setIsRecording(false);
+      setIsSpeaking(false);
+    };
+  }, [client]);
+
+  // 1b. Manage PetWsClient subscriptions & connection lifecycle
+  useEffect(() => {
+    setConnectionStatus(client.getStatus());
+    setLogs(client.getLogs().slice(-MAX_LOG_ENTRIES));
+
+    const unsubStatus = client.onStatusChange((status) => {
+      setConnectionStatus(status);
+      // Clear any stalled in-flight L2 stream & flush audio if transport drops mid-turn.
+      if (status === "disconnected" || status === "reconnecting") {
+        lastPlayedAudioTurnIdRef.current = null;
+        audioPlayerRef.current?.flushAndStop();
+        if (voiceCaptureActiveRef.current || uplinkStreamOpenRef.current) {
+          voiceCaptureActiveRef.current = false;
+          uplinkStreamOpenRef.current = false;
+          captureAttemptSeqRef.current += 1;
+          micRecorderRef.current?.stop();
+        }
+
+        const current = intentStateRef.current;
+        if (current.activeL2TurnId !== null || current.isStreaming) {
+          const { state: abortedState } = applyLocalAbort(current);
+          const nextState: IntentTurnState = {
+            ...abortedState,
+            emotion:
+              abortedState.emotion === "thinking" ? "idle" : abortedState.emotion,
+          };
+          intentStateRef.current = nextState;
+          setIntentState(nextState);
+        }
+      }
+    });
+
+    const syncSnapshot = (snapshot: PetStateSnapshot) => {
+      petStateRef.current = snapshot;
+      setPetState(snapshot);
+      if (snapshot.dnd_mode) {
+        lastPlayedAudioTurnIdRef.current = null;
+        audioPlayerRef.current?.flushAndStop();
+      }
+      // Only let hello_ack / state_sync update live emotion while no L2 turn is streaming.
+      const current = intentStateRef.current;
+      if (
+        current.activeL2TurnId === null &&
+        current.emotion !== snapshot.current_emotion
+      ) {
+        const nextState: IntentTurnState = {
+          ...current,
+          emotion: snapshot.current_emotion,
+        };
+        intentStateRef.current = nextState;
+        setIntentState(nextState);
+      }
+    };
+
+    const unsubHelloAck = client.onHelloAck((frame) => {
+      syncSnapshot(extractStateSnapshot(frame));
+    });
+
+    const unsubStateSync = client.onStateSync((frame) => {
+      syncSnapshot(extractStateSnapshot(frame));
+    });
+
+    const unsubIntent = client.onIntent((frame) => {
+      const prev = intentStateRef.current;
+      const result = applyIntentFrame(prev, frame);
+      if (result.ignored) {
+        return;
+      }
+
+      if (result.shouldFlushAudio || Boolean(frame.aborted)) {
+        lastPlayedAudioTurnIdRef.current = null;
+        audioPlayerRef.current?.flushAndStop();
+      }
+
+      intentStateRef.current = result.state;
+      setIntentState(result.state);
+
+      const sourceLayer = frame.source_layer ?? "L2";
+      const isL1IdleSpeech =
+        sourceLayer === "L1" &&
+        prev.activeL2TurnId === null &&
+        frame.speech_text.length > 0;
+      const isNewNonL1Turn = result.shouldFlushAudio;
+
+      if (isL1IdleSpeech || isNewNonL1Turn) {
+        setBubbleMessageKey((key) => key + 1);
+      }
+    });
+
+    const unsubBinaryAudio = client.onBinaryAudio((data, turnId) => {
+      if (petStateRef.current.dnd_mode) {
+        return;
+      }
+      if (
+        turnId === null ||
+        intentStateRef.current.abortedTurnIds.includes(turnId) ||
+        client.isTurnAborted(turnId)
+      ) {
+        return;
+      }
+      if (audioPlayerRef.current?.enqueuePcm16k(data)) {
+        lastPlayedAudioTurnIdRef.current = turnId;
+      }
+    });
+
+    const unsubAudioEnd = client.onAudioEnd((frame) => {
+      if (
+        shouldFlushOnAudioEnd(frame, {
+          activeAudioTurnId: client.getActiveAudioTurnId(),
+          activeL2TurnId: intentStateRef.current.activeL2TurnId,
+          lastPlayedAudioTurnId: lastPlayedAudioTurnIdRef.current,
+        })
+      ) {
+        lastPlayedAudioTurnIdRef.current = null;
+        audioPlayerRef.current?.flushAndStop();
+      }
+    });
+
+    const unsubLog = client.onLog((entry) => {
+      setLogs((prev) => {
+        if (prev.length >= MAX_LOG_ENTRIES) {
+          return [...prev.slice(prev.length - MAX_LOG_ENTRIES + 1), entry];
+        }
+        return [...prev, entry];
+      });
+    });
+
+    const unsubError = client.onError((frame) => {
+      console.warn(`[PetWsClient] Server error (${frame.code}): ${frame.message}`);
+      if (
+        frame.code === "ASR_ERROR" ||
+        frame.code === "TTS_ERROR" ||
+        frame.code === "UNSUPPORTED_CODEC"
+      ) {
+        setVoiceError(`${frame.code}: ${frame.message}`);
+      }
+    });
+
+    client.connect();
+
+    return () => {
+      unsubStatus();
+      unsubHelloAck();
+      unsubStateSync();
+      unsubIntent();
+      unsubBinaryAudio();
+      unsubAudioEnd();
+      unsubLog();
+      unsubError();
+      client.disconnect();
+    };
+  }, [client]);
+
+  // 2a. Subscribe to Tauri system tray click-through lock events
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+
+    void tauriBridge
+      .listenPlatformEvent<PlatformClickThroughLockPayload>(
+        PET_PLATFORM_EVENTS.CLICK_THROUGH_LOCK_CHANGED,
+        (payload) => {
+          if (disposed) {
+            return;
+          }
+          const locked = Boolean(payload?.locked);
+          setClickThroughLocked(locked);
+          if (locked) {
+            setContextMenu(null);
+            setIsHoveringContextMenu(false);
+          }
+        },
+      )
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // 2b. Subscribe to P1 Rust env_monitor events (pet://dnd_changed & pet://system_idle)
+  useEffect(() => bindOsMonitorEvents(client, tauriBridge), [client]);
+
+  // Reset hover flags when overlays unmount so hover state can never get stuck.
+  useEffect(() => {
+    if (!isDebugPanelOpen) {
+      setIsHoveringDebugPanel(false);
+    }
+  }, [isDebugPanelOpen]);
+
+  useEffect(() => {
+    if (contextMenu === null) {
+      setIsHoveringContextMenu(false);
+    }
+  }, [contextMenu]);
+
+  // 3. Synchronize OS click-through state safely with Tauri host
+  const shouldIgnoreCursor = computeClickThroughIgnore({
+    clickThroughLocked,
+    isHoveringCharacter,
+    isHoveringBubble,
+    isHoveringDebugPanel,
+    isHoveringContextMenu,
+    isHoveringStatusBadge,
+    isContextMenuOpen: contextMenu !== null,
+    isDebugPanelOpen,
+  });
+
+  useEffect(() => {
+    if (lastAppliedClickThroughRef.current === shouldIgnoreCursor) {
+      return;
+    }
+    lastAppliedClickThroughRef.current = shouldIgnoreCursor;
+    void tauriBridge.setClickThrough(shouldIgnoreCursor);
+  }, [shouldIgnoreCursor]);
+
+  // 4. Dismiss context menu on outside pointerdown, Escape, or window blur
+  useEffect(() => {
+    if (contextMenu === null) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        contextMenuRef.current &&
+        target instanceof Node &&
+        contextMenuRef.current.contains(target)
+      ) {
+        return;
+      }
+      setContextMenu(null);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setContextMenu(null);
+      }
+    };
+
+    const handleBlur = () => {
+      setContextMenu(null);
+    };
+
+    window.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", handleBlur);
+
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, [contextMenu]);
+
+  // 5. Global keyboard shortcuts to toggle DebugPanel without disrupting text inputs
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      const isCtrlShiftD =
+        (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && key === "d";
+      const isAltD =
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        key === "d" &&
+        !isEditableElement(event.target);
+
+      if (isCtrlShiftD || isAltD) {
+        event.preventDefault();
+        setIsDebugPanelOpen((prev) => !prev);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  /* ------------------------------------------------------------------------
+     User Interaction & Hardware Simulator Handlers
+     ------------------------------------------------------------------------ */
+
+  const handlePetHead = useCallback(
+    (intensity: number) => {
+      client.sendEvent("pet_head", "mouse_click", {
+        intensity,
+        text: null,
+      });
+    },
+    [client],
+  );
+
+  const handleDragStart = useCallback(() => {
+    setContextMenu(null);
+    void tauriBridge.startWindowDrag();
+  }, []);
+
+  const handleOpenContextMenu = useCallback((pos: ContextMenuPosition) => {
+    const viewportW =
+      typeof window !== "undefined" ? window.innerWidth : 420;
+    const viewportH =
+      typeof window !== "undefined" ? window.innerHeight : 520;
+    setContextMenu(clampMenuPosition(pos.x, pos.y, viewportW, viewportH));
+  }, []);
+
+  const handleStatusBadgeContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      handleOpenContextMenu({ x: event.clientX, y: event.clientY });
+    },
+    [handleOpenContextMenu],
+  );
+
+  const handleToggleDebugPanel = useCallback(() => {
+    setIsDebugPanelOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseDebugPanel = useCallback(() => {
+    setIsDebugPanelOpen(false);
+  }, []);
+
+  const handleReconnect = useCallback(() => {
+    client.disconnect();
+    client.connect();
+  }, [client]);
+
+  const handleClearLogs = useCallback(() => {
+    client.clearLogs();
+    setLogs([]);
+  }, [client]);
+
+  const handleSendEvent = useCallback(
+    (name: EventName, source: string, payload?: EventPayload) => {
+      client.sendEvent(name, source, payload);
+    },
+    [client],
+  );
+
+  const handleSendText = useCallback(
+    (text: string) => {
+      void audioPlayerRef.current?.resume();
+      client.sendTextInput(text, "debug_panel");
+    },
+    [client],
+  );
+
+  const triggerLocalBargeIn = useCallback(
+    (reason: AbortReason = "user_barge_in"): string | null => {
+      // 1. Synchronous <10ms local Web Audio mute before any network round-trip.
+      lastPlayedAudioTurnIdRef.current = null;
+      audioPlayerRef.current?.flushAndStop();
+
+      // 2. Capture active turn from either L2 intent stream or downlink audio stream.
+      const activeIntentTurnId = intentStateRef.current.activeL2TurnId;
+      const activeAudioTurnId = client.getActiveAudioTurnId();
+      const targetTurnId = activeIntentTurnId ?? activeAudioTurnId;
+
+      if (activeAudioTurnId !== null && activeAudioTurnId !== targetTurnId) {
+        client.markTurnAborted(activeAudioTurnId);
+      }
+
+      // 3. Synchronously update intent reducer BEFORE emitting `abort` to prevent in-flight races.
+      const { state: nextState } = applyLocalAbort(
+        intentStateRef.current,
+        targetTurnId,
+      );
+      intentStateRef.current = nextState;
+      setIntentState(nextState);
+
+      // 4. Mark turn aborted in client & emit `abort` frame.
+      client.sendAbort(targetTurnId, reason);
+      return targetTurnId;
+    },
+    [client],
+  );
+
+  const handleAbort = useCallback(() => {
+    triggerLocalBargeIn("user_barge_in");
+  }, [triggerLocalBargeIn]);
+
+  const handleStopVoiceCapture = useCallback(() => {
+    if (
+      !voiceCaptureActiveRef.current &&
+      !uplinkStreamOpenRef.current &&
+      !micRecorderRef.current?.isRecording
+    ) {
+      return;
+    }
+
+    captureAttemptSeqRef.current += 1;
+    voiceCaptureActiveRef.current = false;
+
+    // Stop mic first so any buffered remainder flushes via onChunk -> sendBinary before audio_end.
+    micRecorderRef.current?.stop();
+
+    if (uplinkStreamOpenRef.current) {
+      uplinkStreamOpenRef.current = false;
+      client.sendAudioEnd({ turn_id: null, reason: "speech_end" });
+    }
+  }, [client]);
+
+  const handleStartVoiceCapture = useCallback(() => {
+    if (voiceCaptureActiveRef.current) {
+      return;
+    }
+
+    setVoiceError(null);
+    // Immediate <10ms barge-in mute before starting a new uplink voice turn.
+    triggerLocalBargeIn("user_barge_in");
+    void audioPlayerRef.current?.resume();
+
+    if (!client.isConnected()) {
+      const msg = "WebSocket 未连接，无法开始录音";
+      console.warn(`[App] ${msg}`);
+      setVoiceError(msg);
+      return;
+    }
+
+    const recorder = micRecorderRef.current;
+    if (!recorder) {
+      const msg = "麦克风录制器尚未就绪";
+      console.warn(`[App] ${msg}`);
+      setVoiceError(msg);
+      return;
+    }
+
+    const attemptSeq = ++captureAttemptSeqRef.current;
+    voiceCaptureActiveRef.current = true;
+
+    const negotiated = client.getNegotiatedAudio();
+    const frameMs = negotiated?.frame_ms === 60 ? 60 : 20;
+    const startedFrame = client.sendAudioStart({
+      turn_id: null,
+      codec: "pcm_16k",
+      sample_rate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      frame_ms: frameMs,
+    });
+
+    if (!startedFrame) {
+      voiceCaptureActiveRef.current = false;
+      setVoiceError("发送 audio_start 失败，请检查 WebSocket 连接");
+      return;
+    }
+
+    uplinkStreamOpenRef.current = true;
+
+    void recorder.start().then((started) => {
+      if (started) {
+        return;
+      }
+      // Close uplink stream cleanly if mic startup failed while user was still holding PTT.
+      if (captureAttemptSeqRef.current === attemptSeq) {
+        voiceCaptureActiveRef.current = false;
+        if (uplinkStreamOpenRef.current) {
+          uplinkStreamOpenRef.current = false;
+          client.sendAudioEnd({ turn_id: null, reason: "error" });
+        }
+        setVoiceError(
+          (prev) => prev ?? "麦克风不可用，请检查权限或使用“模拟语音输入”",
+        );
+      }
+    });
+  }, [client, triggerLocalBargeIn]);
+
+  const handleSimulateVoiceInput = useCallback(() => {
+    if (voiceCaptureActiveRef.current || uplinkStreamOpenRef.current) {
+      handleStopVoiceCapture();
+    }
+
+    setVoiceError(null);
+    // Immediate <10ms barge-in mute before emitting simulated uplink audio.
+    triggerLocalBargeIn("user_barge_in");
+    void audioPlayerRef.current?.resume();
+
+    if (!client.isConnected()) {
+      const msg = "WebSocket 未连接，无法发送模拟语音";
+      console.warn(`[App] ${msg}`);
+      setVoiceError(msg);
+      return;
+    }
+
+    const syntheticPcm = generateSyntheticTestSpeechPcm(
+      SIMULATED_SPEECH_DURATION_MS,
+    );
+    const frames = slicePcmIntoFrames(syntheticPcm, PCM_20MS_BYTES);
+
+    const started = client.sendAudioStart({
+      turn_id: null,
+      codec: "pcm_16k",
+      sample_rate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      frame_ms: 20,
+    });
+    if (!started) {
+      setVoiceError("发送模拟语音 audio_start 失败");
+      return;
+    }
+
+    for (const frame of frames) {
+      client.sendBinary(frame);
+    }
+
+    client.sendAudioEnd({
+      turn_id: null,
+      reason: "speech_end",
+    });
+  }, [client, handleStopVoiceCapture, triggerLocalBargeIn]);
+
+  const handleMenuToggleDebugPanel = useCallback(() => {
+    setContextMenu(null);
+    setIsDebugPanelOpen((prev) => !prev);
+  }, []);
+
+  const handleMenuPetHead = useCallback(() => {
+    setContextMenu(null);
+    handlePetHead(DEFAULT_PET_HEAD_INTENSITY);
+  }, [handlePetHead]);
+
+  const handleMenuToggleAlwaysOnTop = useCallback(() => {
+    setContextMenu(null);
+    setAlwaysOnTop((prev) => {
+      const next = !prev;
+      void tauriBridge.setAlwaysOnTop(next);
+      return next;
+    });
+  }, []);
+
+  const handleMenuToggleDnd = useCallback(() => {
+    setContextMenu(null);
+    client.sendEvent("dnd_changed", "context_menu", {
+      enabled: !petState.dnd_mode,
+      reason: "manual_toggle",
+    });
+  }, [client, petState.dnd_mode]);
+
+  const handleMenuReconnect = useCallback(() => {
+    setContextMenu(null);
+    handleReconnect();
+  }, [handleReconnect]);
+
+  const displayPetState = useMemo<PetStateSnapshot>(
+    () => ({
+      ...petState,
+      current_emotion: intentState.emotion,
+    }),
+    [petState, intentState.emotion],
+  );
+
+  const isThinking =
+    intentState.isStreaming && intentState.emotion === "thinking";
+  const canvasWidth = isDebugPanelOpen
+    ? COMPACT_CANVAS_WIDTH
+    : DEFAULT_PET_CANVAS_WIDTH;
+  const canvasHeight = isDebugPanelOpen
+    ? COMPACT_CANVAS_HEIGHT
+    : DEFAULT_PET_CANVAS_HEIGHT;
+
+  return (
+    <div className="pet-app" data-testid="pet-app">
+      {/* Subtle Top-Left Connection Status Pill */}
+      <button
+        type="button"
+        className="pet-status-badge"
+        style={STATUS_BADGE_BUTTON_STYLE}
+        title="点击打开/折叠硬件模拟器（右键呼出菜单，快捷键 Ctrl+Shift+D）"
+        data-testid="pet-status-badge"
+        onClick={handleToggleDebugPanel}
+        onContextMenu={handleStatusBadgeContextMenu}
+        onMouseEnter={() => setIsHoveringStatusBadge(true)}
+        onMouseLeave={() => setIsHoveringStatusBadge(false)}
+      >
+        <span
+          className={`pet-status-dot is-${connectionStatus}`}
+          aria-hidden="true"
+        />
+        <span>{CONNECTION_STATUS_LABELS[connectionStatus]}</span>
+        {isRecording && <span data-testid="pet-recording-badge">· 🎙️ 录音中</span>}
+        {isSpeaking && <span data-testid="pet-speaking-badge">· 🔊 播放中</span>}
+        {clickThroughLocked && (
+          <span style={STATUS_LOCK_TAG_STYLE} data-testid="pet-lock-indicator">
+            · 穿透锁定
+          </span>
+        )}
+      </button>
+
+      {/* Transparent Floating Pet Stage */}
+      <main className="pet-stage" data-testid="pet-stage">
+        <SpeechBubble
+          text={intentState.bubbleText}
+          emotion={intentState.emotion}
+          isThinking={isThinking}
+          isStreaming={intentState.isStreaming}
+          sourceLayer={intentState.bubbleSourceLayer}
+          aborted={intentState.lastTurnAborted}
+          messageKey={bubbleMessageKey}
+          onHoverChange={setIsHoveringBubble}
+        />
+
+        <PetCanvas
+          emotion={intentState.emotion}
+          action={intentState.lastAction}
+          actionTriggerKey={intentState.actionSeq}
+          dndMode={petState.dnd_mode}
+          connected={connectionStatus === "connected"}
+          isStreaming={intentState.isStreaming}
+          width={canvasWidth}
+          height={canvasHeight}
+          onPetHead={handlePetHead}
+          onDragStart={handleDragStart}
+          onContextMenu={handleOpenContextMenu}
+          onHoverCharacterChange={setIsHoveringCharacter}
+        />
+      </main>
+
+      {/* Collapsible Hardware Simulator Debug Panel */}
+      {isDebugPanelOpen && (
+        <div
+          style={DEBUG_PANEL_HOST_STYLE}
+          onMouseEnter={() => setIsHoveringDebugPanel(true)}
+          onMouseLeave={() => setIsHoveringDebugPanel(false)}
+        >
+          <DebugPanel
+            isOpen={isDebugPanelOpen}
+            onClose={handleCloseDebugPanel}
+            connectionStatus={connectionStatus}
+            wsUrl={client.url}
+            onReconnect={handleReconnect}
+            petState={displayPetState}
+            activeL2TurnId={intentState.activeL2TurnId}
+            logs={logs}
+            onClearLogs={handleClearLogs}
+            onSendEvent={handleSendEvent}
+            onSendText={handleSendText}
+            onAbort={handleAbort}
+            onStartVoiceCapture={handleStartVoiceCapture}
+            onStopVoiceCapture={handleStopVoiceCapture}
+            onSimulateVoiceInput={handleSimulateVoiceInput}
+            isRecording={isRecording}
+            isSpeaking={isSpeaking}
+            voiceError={voiceError}
+          />
+        </div>
+      )}
+
+      {/* Right-Click Context Menu */}
+      {contextMenu !== null && (
+        <div
+          ref={contextMenuRef}
+          className="context-menu"
+          role="menu"
+          aria-label="桌面宠物快捷菜单"
+          data-testid="pet-context-menu"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          onMouseEnter={() => setIsHoveringContextMenu(true)}
+          onMouseLeave={() => setIsHoveringContextMenu(false)}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              isDebugPanelOpen ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-debug-panel"
+            onClick={handleMenuToggleDebugPanel}
+          >
+            <span>
+              {isDebugPanelOpen ? "折叠硬件模拟器面板" : "打开硬件模拟器面板"}
+            </span>
+            <span className="context-menu__shortcut">Ctrl+Shift+D</span>
+          </button>
+
+          <div className="context-menu__divider" role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu__item"
+            data-testid="menu-pet-head"
+            onClick={handleMenuPetHead}
+          >
+            <span>模拟摸头</span>
+            <span className="context-menu__shortcut">L1</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              alwaysOnTop ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-always-on-top"
+            onClick={handleMenuToggleAlwaysOnTop}
+          >
+            <span>切换置顶</span>
+            <span className="context-menu__shortcut">
+              {alwaysOnTop ? "开" : "关"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              petState.dnd_mode ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-dnd"
+            onClick={handleMenuToggleDnd}
+          >
+            <span>切换免打扰</span>
+            <span className="context-menu__shortcut">
+              {petState.dnd_mode ? "开" : "关"}
+            </span>
+          </button>
+
+          <div className="context-menu__divider" role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu__item"
+            data-testid="menu-reconnect"
+            onClick={handleMenuReconnect}
+          >
+            <span>重新连接</span>
+            <span className="context-menu__shortcut">
+              {CONNECTION_STATUS_LABELS[connectionStatus]}
+            </span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
