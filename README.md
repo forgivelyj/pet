@@ -93,6 +93,19 @@ cargo tauri dev
 
 ### 4. 打包独立桌面安装包
 
+#### 方式 A：通过 GitHub Actions 自动多平台打包（推荐，免本地配环境）
+
+仓库已内置 [`.github/workflows/build-desktop.yml`](.github/workflows/build-desktop.yml)，自动并行编译 4 个桌面目标：
+- **Windows (x64)**：`.msi` / `-setup.exe`
+- **macOS (Apple Silicon & Intel)**：`.dmg`
+- **Linux (x64)**：`.deb` / `.rpm` / `.AppImage`
+
+获取安装包方式：
+1. **Actions 产物下载**：推送 `pc-client/` 变更或在 GitHub 仓库 `Actions -> Build Desktop App (Tauri v2)` 点击 `Run workflow`，构建完成后直接在页面底部 `Artifacts` 下载对应平台安装包。
+2. **正式 Release 发布**：推送 `v*` 标签（如 `git tag v0.1.0 && git push origin v0.1.0`），CI 会自动创建 GitHub Release 并附带全平台安装包。
+
+#### 方式 B：本地打包
+
 在目标平台（Windows / macOS / Linux）执行：
 
 ```bash
