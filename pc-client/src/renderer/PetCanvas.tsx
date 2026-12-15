@@ -1282,14 +1282,6 @@ export function PetCanvas({
           current.dragStarted = true;
           suppressNextClickRef.current = true;
           setCursorMode("grabbing");
-          // Release pointer capture before delegating native OS window dragging
-          try {
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-          } catch {
-            // Ignore in non-supporting environments (e.g. jsdom).
-          }
           onDragStart?.();
         }
       }
@@ -1322,12 +1314,6 @@ export function PetCanvas({
         inHeadRegion: hit.inHeadRegion,
         dragStarted: false,
       };
-
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Ignore in environments without pointer capture (e.g. jsdom).
-      }
     },
     [controller, dndMode, getLocalCoords, height, updateHoverState, width],
   );
@@ -1340,13 +1326,6 @@ export function PetCanvas({
       }
 
       pointerTrackRef.current = null;
-      try {
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-      } catch {
-        // Ignore in jsdom.
-      }
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();

@@ -63,6 +63,22 @@ export interface DebugPanelProps {
   extraVoiceControls?: ReactNode;
   /** Whether to expand experimental vehicle controls by default (default false in desktop mode). */
   defaultShowVehicleControls?: boolean;
+  /** True when operating in standalone local mode without an external pet-core server. */
+  isLocalMode?: boolean;
+  /** Persisted connection & direct LLM settings for desktop mode. */
+  appSettings?: {
+    wsUrl: string;
+    llmBaseUrl: string;
+    llmApiKey: string;
+    llmModel: string;
+  };
+  /** Called when the user saves updated connection / LLM settings. */
+  onSaveAppSettings?: (next: {
+    wsUrl: string;
+    llmBaseUrl: string;
+    llmApiKey: string;
+    llmModel: string;
+  }) => void;
 }
 
 const DEBUG_SOURCE = "debug_panel";
@@ -359,12 +375,25 @@ export function DebugPanel({
   voiceError = null,
   extraVoiceControls,
   defaultShowVehicleControls = false,
+  isLocalMode = false,
+  appSettings,
+  onSaveAppSettings,
 }: DebugPanelProps): ReactElement | null {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isLogsExpanded, setIsLogsExpanded] = useState(true);
   const [showVehicleControls, setShowVehicleControls] = useState(
     defaultShowVehicleControls,
   );
+  const [showSettings, setShowSettings] = useState(false);
+  const [draftWsUrl, setDraftWsUrl] = useState(appSettings?.wsUrl ?? wsUrl);
+  const [draftBaseUrl, setDraftBaseUrl] = useState(
+    appSettings?.llmBaseUrl ?? "https://api.openai.com/v1",
+  );
+  const [draftApiKey, setDraftApiKey] = useState(appSettings?.llmApiKey ?? "");
+  const [draftModel, setDraftModel] = useState(
+    appSettings?.llmModel ?? "gpt-4o-mini",
+  );
+  const [settingsSavedHint, setSettingsSavedHint] = useState(false);
   const [petIntensity, setPetIntensity] = useState(DEFAULT_PET_HEAD_INTENSITY);
   const [textInput, setTextInput] = useState("");
   const [logFilter, setLogFilter] = useState<WsLogFilter>("all");
@@ -584,24 +613,38 @@ export function DebugPanel({
     >
       {/* Panel Header */}
       <div className="debug-panel__header">
-        <h2 className="debug-panel__title">
+        <h2 className="debug-panel__title" data-tauri-drag-region>
           <span
-            className={`pet-status-dot is-${connectionStatus}`}
+            className={`pet-status-dot ${isLocalMode ? "is-connected" : `is-${connectionStatus}`}`}
             aria-hidden="true"
           />
-          <span>桌宠控制面板</span>
-          <span style={STATUS_TEXT_STYLE}>
-            {CONNECTION_LABELS[connectionStatus]}
+          <span data-tauri-drag-region>桌宠控制面板</span>
+          <span style={STATUS_TEXT_STYLE} data-tauri-drag-region>
+            {isLocalMode ? "本地模式" : CONNECTION_LABELS[connectionStatus]}
           </span>
         </h2>
 
         <div style={HEADER_CONTROLS_STYLE}>
+          {onSaveAppSettings && (
+            <button
+              type="button"
+              className="debug-panel__toggle"
+              onClick={() => {
+                setShowSettings((prev) => !prev);
+                setSettingsSavedHint(false);
+              }}
+              aria-expanded={showSettings}
+              data-testid="debug-settings-btn"
+            >
+              设置
+            </button>
+          )}
           {onReconnect && (
             <button
               type="button"
               className="debug-panel__toggle"
               onClick={onReconnect}
-              title={`重新连接 ${wsUrl}`}
+              title={`连接后端内核 ${wsUrl}`}
               data-testid="debug-reconnect-btn"
             >
               重连
@@ -630,14 +673,89 @@ export function DebugPanel({
 
       {!isCollapsed && (
         <div className="debug-panel__body">
+          {showSettings && onSaveAppSettings && (
+            <section
+              className="debug-panel__section"
+              aria-label="连接与模型设置"
+              data-testid="debug-settings-section"
+            >
+              <div className="debug-panel__section-title">
+                连接与模型设置 / Settings
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onSaveAppSettings({
+                    wsUrl: draftWsUrl.trim() || wsUrl,
+                    llmBaseUrl:
+                      draftBaseUrl.trim() || "https://api.openai.com/v1",
+                    llmApiKey: draftApiKey.trim(),
+                    llmModel: draftModel.trim() || "gpt-4o-mini",
+                  });
+                  setSettingsSavedHint(true);
+                }}
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <input
+                  type="text"
+                  className="debug-panel__input"
+                  value={draftWsUrl}
+                  onChange={(e) => setDraftWsUrl(e.target.value)}
+                  placeholder="pet-core WS 地址 (如 ws://127.0.0.1:8765/ws/pet)"
+                  aria-label="WS 地址"
+                />
+                <input
+                  type="text"
+                  className="debug-panel__input"
+                  value={draftBaseUrl}
+                  onChange={(e) => setDraftBaseUrl(e.target.value)}
+                  placeholder="直连 LLM Base URL (OpenAI 兼容)"
+                  aria-label="LLM Base URL"
+                />
+                <input
+                  type="password"
+                  className="debug-panel__input"
+                  value={draftApiKey}
+                  onChange={(e) => setDraftApiKey(e.target.value)}
+                  placeholder="直连 LLM API Key (留空使用内置离线回复)"
+                  aria-label="LLM API Key"
+                />
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    type="text"
+                    className="debug-panel__input"
+                    value={draftModel}
+                    onChange={(e) => setDraftModel(e.target.value)}
+                    placeholder="模型名称 (如 gpt-4o-mini)"
+                    aria-label="LLM 模型"
+                  />
+                  <button
+                    type="submit"
+                    className="debug-panel__btn debug-panel__btn--primary"
+                    data-testid="debug-settings-save-btn"
+                  >
+                    保存
+                  </button>
+                </div>
+                {settingsSavedHint && (
+                  <span style={{ fontSize: 11, color: "var(--pet-success)" }}>
+                    已保存配置
+                  </span>
+                )}
+              </form>
+            </section>
+          )}
+
           {/* 1. Live Pet State Strip */}
           <section className="debug-panel__section" aria-label="宠物实时状态">
             <div className="debug-panel__section-title">实时状态 / State</div>
 
             <div style={META_STRIP_STYLE}>
               <span style={CHIP_STYLE} title={wsUrl}>
-                <span>WS</span>
-                <span style={CHIP_VALUE_STYLE}>{wsUrl}</span>
+                <span>{isLocalMode ? "模式" : "WS"}</span>
+                <span style={CHIP_VALUE_STYLE}>
+                  {isLocalMode ? "本地独立运行（无需后端）" : wsUrl}
+                </span>
               </span>
 
               <span style={CHIP_ACTIVE_STYLE} data-testid="debug-emotion-badge">

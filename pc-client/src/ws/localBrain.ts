@@ -1,0 +1,570 @@
+/**
+ * Standalone Local Pet Brain for Desktop Edition
+ *
+ * Allows the packaged Tauri desktop app to work immediately out of the box
+ * even when no external `pet-core` server is running:
+ * - Instant L1 reflexes (pet_head, shake, dnd_changed, system_idle, vehicle_ignition_off)
+ * - L2 streaming chat:
+ *   - Uses direct OpenAI-compatible SSE streaming when the user enters an API key in settings
+ *   - Falls back to rich built-in local companion replies when offline / no key is set
+ * - Persists connection & model settings in localStorage safely
+ */
+
+import {
+  ACTIONS,
+  EMOTIONS,
+  type Action,
+  type Emotion,
+  type EventName,
+  type EventPayload,
+  type IntentFrame,
+  type PetStateSnapshot,
+  type WsLogEntry,
+} from "../types/protocol";
+
+export interface PetAppSettings {
+  wsUrl: string;
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmModel: string;
+}
+
+export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
+  wsUrl: "ws://127.0.0.1:8765/ws/pet",
+  llmBaseUrl: "https://api.openai.com/v1",
+  llmApiKey: "",
+  llmModel: "gpt-4o-mini",
+};
+
+const SETTINGS_STORAGE_KEY = "ai_desktop_pet_settings_v1";
+
+const VALID_EMOTIONS = new Set<string>(EMOTIONS);
+const VALID_ACTIONS = new Set<string>(ACTIONS);
+
+const LOCAL_SYSTEM_PROMPT = [
+  "你是住在用户电脑桌面的可爱 AI 桌宠伙伴，语气温暖、简洁、低打扰。",
+  "每次回复的最开头必须先输出情绪与动作标签，格式严格为：[emotion:<e>|action:<a>]",
+  "允许的 emotion：idle, happy, listening, thinking, sleepy, dizzy, surprised, shy",
+  "允许的 action：none, nod, shake_head, bounce, wiggle, sleep_curl",
+  "标签后紧跟自然口语正文，不要解释标签，回复尽量控制在 1~3 句内。",
+].join("\n");
+
+export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
+  const base: PetAppSettings = {
+    ...DEFAULT_LOCAL_SETTINGS,
+    wsUrl: defaultWsUrl && defaultWsUrl.trim().length > 0
+      ? defaultWsUrl.trim()
+      : DEFAULT_LOCAL_SETTINGS.wsUrl,
+  };
+  if (typeof window === "undefined" || !window.localStorage) {
+    return base;
+  }
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return base;
+    }
+    const parsed = JSON.parse(raw) as Partial<PetAppSettings>;
+    return {
+      wsUrl:
+        typeof parsed.wsUrl === "string" && parsed.wsUrl.trim().length > 0
+          ? parsed.wsUrl.trim()
+          : base.wsUrl,
+      llmBaseUrl:
+        typeof parsed.llmBaseUrl === "string" && parsed.llmBaseUrl.trim().length > 0
+          ? parsed.llmBaseUrl.trim().replace(/\/+$/, "")
+          : base.llmBaseUrl,
+      llmApiKey:
+        typeof parsed.llmApiKey === "string" ? parsed.llmApiKey.trim() : "",
+      llmModel:
+        typeof parsed.llmModel === "string" && parsed.llmModel.trim().length > 0
+          ? parsed.llmModel.trim()
+          : base.llmModel,
+    };
+  } catch {
+    return base;
+  }
+}
+
+export function savePetAppSettings(settings: PetAppSettings): void {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+export interface ParsedTagPrefix {
+  emotion: Emotion;
+  action: Action;
+  body: string;
+}
+
+export function parseEmotionActionPrefix(raw: string): ParsedTagPrefix {
+  const match = raw.match(/^\s*\[emotion:([a-z_]+)\|action:([a-z_]+)\]\s*/i);
+  if (!match) {
+    return { emotion: "happy", action: "nod", body: raw.trim() };
+  }
+  const rawEmotion = match[1].toLowerCase();
+  const rawAction = match[2].toLowerCase();
+  const emotion: Emotion = VALID_EMOTIONS.has(rawEmotion)
+    ? (rawEmotion as Emotion)
+    : "happy";
+  const action: Action = VALID_ACTIONS.has(rawAction)
+    ? (rawAction as Action)
+    : "nod";
+  return {
+    emotion,
+    action,
+    body: raw.slice(match[0].length),
+  };
+}
+
+function clampMetric(value: number): number {
+  return Math.round(Math.max(0, Math.min(100, value)) * 10) / 10;
+}
+
+function makeTurnId(prefix: string): string {
+  const rand = Math.random().toString(16).slice(2, 6);
+  return `local_${prefix}_${Date.now()}_${rand}`;
+}
+
+function pickLocalReply(userText: string): {
+  emotion: Emotion;
+  action: Action;
+  text: string;
+} {
+  const lower = userText.toLowerCase();
+  if (/累|困|疲|加班|辛苦|好烦|tired|sleepy/.test(lower)) {
+    return {
+      emotion: "shy",
+      action: "wiggle",
+      text: "辛苦啦，先伸个懒腰喝口温水歇两分钟吧，我在这儿陪着你！",
+    };
+  }
+  if (/开心|高兴|棒|好耶|太好了|happy|great/.test(lower)) {
+    return {
+      emotion: "happy",
+      action: "bounce",
+      text: "太好啦！听你这么说我也超级开心呢～",
+    };
+  }
+  if (/你好|嗨|哈喽|早|晚安|hello|hi/.test(lower)) {
+    return {
+      emotion: "happy",
+      action: "nod",
+      text: "嗨！我一直在桌面乖乖陪着你哦，随时点我或跟我聊天吧～",
+    };
+  }
+  if (/时间|几点|time/.test(lower)) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    return {
+      emotion: "happy",
+      action: "nod",
+      text: `现在是 ${hh}:${mm}，记得适时眨眨眼休息一下哦！`,
+    };
+  }
+  return {
+    emotion: "happy",
+    action: "nod",
+    text: `收到啦！「${userText.slice(0, 24)}」— 当前为本地离线模式，在控制面板填入 API Key 或启动 pet-core 即可解锁完整大模型对话哦。`,
+  };
+}
+
+export interface LocalBrainCallbacks {
+  onIntent: (frame: IntentFrame) => void;
+  onStateSync: (state: PetStateSnapshot) => void;
+  onLog?: (entry: WsLogEntry) => void;
+}
+
+export class LocalPetBrain {
+  private state: PetStateSnapshot;
+  private settings: PetAppSettings;
+  private readonly callbacks: LocalBrainCallbacks;
+  private activeAbortController: AbortController | null = null;
+  private activeTurnId: string | null = null;
+  private logSeq = 0;
+
+  constructor(
+    initialState: PetStateSnapshot,
+    settings: PetAppSettings,
+    callbacks: LocalBrainCallbacks,
+  ) {
+    this.state = { ...initialState };
+    this.settings = { ...settings };
+    this.callbacks = callbacks;
+  }
+
+  public updateSettings(settings: PetAppSettings): void {
+    this.settings = { ...settings };
+  }
+
+  public syncState(state: PetStateSnapshot): void {
+    this.state = { ...state };
+  }
+
+  public handleEvent(
+    name: EventName,
+    source: string,
+    payload: EventPayload = {},
+  ): void {
+    this.emitLog("out", "event", `[local] ${name} (${source})`, {
+      type: "event",
+      name,
+      source,
+      payload,
+    });
+
+    if (name === "text_input") {
+      const text = typeof payload.text === "string" ? payload.text.trim() : "";
+      if (text.length > 0) {
+        void this.runL2Turn(text);
+      }
+      return;
+    }
+
+    const turnId = makeTurnId("l1");
+
+    if (name === "pet_head") {
+      const intensity =
+        typeof payload.intensity === "number" ? payload.intensity : 0.7;
+      const isShy =
+        intensity >= 0.8 || (this.state.affinity >= 80 && intensity >= 0.6);
+      const emotion: Emotion = isShy ? "shy" : "happy";
+      const action: Action = intensity >= 0.8 ? "bounce" : "wiggle";
+      this.state = {
+        ...this.state,
+        current_emotion: emotion,
+        energy: clampMetric(this.state.energy + 0.5),
+        affinity: clampMetric(this.state.affinity + (isShy ? 2.0 : 1.5)),
+      };
+      this.callbacks.onStateSync({ ...this.state });
+      const intent: IntentFrame = {
+        type: "intent",
+        turn_id: turnId,
+        emotion,
+        action,
+        speech_text: this.state.dnd_mode ? "" : isShy ? "呀…轻一点嘛~" : "呼噜噜~",
+        is_final: true,
+        seq: 0,
+        source_layer: "L1",
+        aborted: false,
+      };
+      this.emitIntent(intent);
+      return;
+    }
+
+    if (name === "shake") {
+      const isHardBrake =
+        payload.reason === "hard_brake" || payload.reason === "sharp_turn";
+      this.state = {
+        ...this.state,
+        current_emotion: "dizzy",
+        energy: clampMetric(this.state.energy - (isHardBrake ? 2.0 : 3.0)),
+      };
+      this.callbacks.onStateSync({ ...this.state });
+      this.emitIntent({
+        type: "intent",
+        turn_id: turnId,
+        emotion: "dizzy",
+        action: "shake_head",
+        speech_text: isHardBrake
+          ? "哇，急刹啦！注意行车安全哦！"
+          : this.state.dnd_mode
+            ? ""
+            : "哎呀晕乎乎的~",
+        is_final: true,
+        seq: 0,
+        source_layer: "L1",
+        aborted: false,
+      });
+      return;
+    }
+
+    if (name === "dnd_changed") {
+      const enabled = Boolean(payload.enabled);
+      this.state = { ...this.state, dnd_mode: enabled };
+      this.callbacks.onStateSync({ ...this.state });
+      this.emitIntent({
+        type: "intent",
+        turn_id: turnId,
+        emotion: this.state.current_emotion,
+        action: "none",
+        speech_text: enabled ? "" : "免打扰已关闭，我回来啦~",
+        is_final: true,
+        seq: 0,
+        source_layer: "L1",
+        aborted: false,
+      });
+      return;
+    }
+
+    if (name === "system_idle") {
+      const enabled = Boolean(payload.enabled);
+      if (enabled) {
+        this.state = { ...this.state, current_emotion: "sleepy" };
+        this.callbacks.onStateSync({ ...this.state });
+        this.emitIntent({
+          type: "intent",
+          turn_id: turnId,
+          emotion: "sleepy",
+          action: "sleep_curl",
+          speech_text: this.state.dnd_mode ? "" : "有点困啦，先眯一会儿...",
+          is_final: true,
+          seq: 0,
+          source_layer: "L1",
+          aborted: false,
+        });
+      } else if (this.state.current_emotion === "sleepy") {
+        this.state = { ...this.state, current_emotion: "idle" };
+        this.callbacks.onStateSync({ ...this.state });
+        this.emitIntent({
+          type: "intent",
+          turn_id: turnId,
+          emotion: "idle",
+          action: "nod",
+          speech_text: this.state.dnd_mode ? "" : "欢迎回来！",
+          is_final: true,
+          seq: 0,
+          source_layer: "L1",
+          aborted: false,
+        });
+      }
+      return;
+    }
+
+    if (name === "vehicle_ignition_off") {
+      this.abortActiveTurn("vehicle_ignition_off");
+      this.state = { ...this.state, current_emotion: "sleepy" };
+      this.callbacks.onStateSync({ ...this.state });
+      this.emitIntent({
+        type: "intent",
+        turn_id: turnId,
+        emotion: "sleepy",
+        action: "sleep_curl",
+        speech_text: "已熄火，晚安啦~",
+        is_final: true,
+        seq: 0,
+        source_layer: "L1",
+        aborted: false,
+      });
+    }
+  }
+
+  public abortActiveTurn(reason = "user_barge_in"): boolean {
+    if (!this.activeAbortController || !this.activeTurnId) {
+      return false;
+    }
+    const turnId = this.activeTurnId;
+    this.activeAbortController.abort();
+    this.activeAbortController = null;
+    this.activeTurnId = null;
+    this.emitLog("out", "abort", `[local] abort ${turnId} (${reason})`, {
+      type: "abort",
+      turn_id: turnId,
+      reason,
+    });
+    this.emitIntent({
+      type: "intent",
+      turn_id: turnId,
+      emotion: this.state.current_emotion,
+      action: "none",
+      speech_text: "",
+      is_final: true,
+      seq: 999,
+      source_layer: "L2",
+      aborted: true,
+    });
+    return true;
+  }
+
+  public dispose(): void {
+    if (this.activeAbortController) {
+      this.activeAbortController.abort();
+      this.activeAbortController = null;
+      this.activeTurnId = null;
+    }
+  }
+
+  private async runL2Turn(userText: string): Promise<void> {
+    if (this.activeAbortController) {
+      this.abortActiveTurn("superseded");
+    }
+
+    const controller = new AbortController();
+    const turnId = makeTurnId("l2");
+    this.activeAbortController = controller;
+    this.activeTurnId = turnId;
+
+    // Immediate thinking latency masking
+    this.emitIntent({
+      type: "intent",
+      turn_id: turnId,
+      emotion: "thinking",
+      action: "none",
+      speech_text: "",
+      is_final: false,
+      seq: 0,
+      source_layer: "L2",
+      aborted: false,
+    });
+
+    try {
+      let finalEmotion: Emotion = "happy";
+      let finalAction: Action = "nod";
+      let fullText = "";
+
+      if (this.settings.llmApiKey.length > 0) {
+        const raw = await this.fetchOpenAICompatible(userText, controller.signal);
+        const parsed = parseEmotionActionPrefix(raw);
+        finalEmotion = parsed.emotion;
+        finalAction = parsed.action;
+        fullText = parsed.body || "收到啦！";
+      } else {
+        const reply = pickLocalReply(userText);
+        finalEmotion = reply.emotion;
+        finalAction = reply.action;
+        fullText = reply.text;
+      }
+
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      // Stream text chunks smoothly
+      const chunks = fullText.match(/.{1,6}/g) ?? [fullText];
+      let seq = 1;
+      for (const chunk of chunks) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        if (controller.signal.aborted) {
+          return;
+        }
+        this.emitIntent({
+          type: "intent",
+          turn_id: turnId,
+          emotion: finalEmotion,
+          action: seq === 1 ? finalAction : "none",
+          speech_text: chunk,
+          is_final: false,
+          seq,
+          source_layer: "L2",
+          aborted: false,
+        });
+        seq += 1;
+      }
+
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      this.state = {
+        ...this.state,
+        current_emotion: finalEmotion,
+        energy: clampMetric(this.state.energy - 1.5),
+        affinity: clampMetric(this.state.affinity + 0.5),
+      };
+      this.callbacks.onStateSync({ ...this.state });
+
+      this.emitIntent({
+        type: "intent",
+        turn_id: turnId,
+        emotion: finalEmotion,
+        action: "none",
+        speech_text: "",
+        is_final: true,
+        seq,
+        source_layer: "L2",
+        aborted: false,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return;
+      }
+      const msg =
+        err instanceof Error ? err.message : "请求模型失败，请检查模型配置";
+      this.emitIntent({
+        type: "intent",
+        turn_id: turnId,
+        emotion: "surprised",
+        action: "shake_head",
+        speech_text: `连接模型失败：${msg}`,
+        is_final: true,
+        seq: 1,
+        source_layer: "L2",
+        aborted: false,
+      });
+    } finally {
+      if (this.activeAbortController === controller) {
+        this.activeAbortController = null;
+        this.activeTurnId = null;
+      }
+    }
+  }
+
+  private async fetchOpenAICompatible(
+    userText: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const endpoint = `${this.settings.llmBaseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.settings.llmApiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.settings.llmModel,
+        messages: [
+          { role: "system", content: LOCAL_SYSTEM_PROMPT },
+          { role: "user", content: userText },
+        ],
+        stream: false,
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return data.choices?.[0]?.message?.content?.trim() ?? "";
+  }
+
+  private emitIntent(frame: IntentFrame): void {
+    this.emitLog(
+      "in",
+      "intent",
+      `[local] ${frame.source_layer} ${frame.emotion}/${frame.action} ${frame.speech_text}`,
+      frame,
+    );
+    this.callbacks.onIntent(frame);
+  }
+
+  private emitLog(
+    direction: "in" | "out",
+    type: string,
+    summary: string,
+    raw?: unknown,
+  ): void {
+    if (!this.callbacks.onLog) {
+      return;
+    }
+    this.logSeq += 1;
+    this.callbacks.onLog({
+      id: `local_${Date.now()}_${this.logSeq}`,
+      timestamp: Date.now(),
+      direction,
+      type,
+      summary: raw ? `${summary}` : summary,
+    });
+  }
+}

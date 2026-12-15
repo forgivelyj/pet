@@ -51,6 +51,35 @@ interface TauriWindowGlobals {
   __TAURI__?: unknown;
 }
 
+interface TauriCoreModule {
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface TauriWindowModule {
+  getCurrentWindow: () => {
+    setIgnoreCursorEvents: (ignore: boolean) => Promise<void>;
+    startDragging: () => Promise<void>;
+    setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<void>;
+  };
+}
+
+let cachedCoreMod: TauriCoreModule | null = null;
+let cachedWindowMod: TauriWindowModule | null = null;
+
+async function loadCoreModule(): Promise<TauriCoreModule> {
+  if (!cachedCoreMod) {
+    cachedCoreMod = (await import("@tauri-apps/api/core")) as TauriCoreModule;
+  }
+  return cachedCoreMod;
+}
+
+async function loadWindowModule(): Promise<TauriWindowModule> {
+  if (!cachedWindowMod) {
+    cachedWindowMod = (await import("@tauri-apps/api/window")) as TauriWindowModule;
+  }
+  return cachedWindowMod;
+}
+
 /**
  * Safely detects whether the app is running inside a Tauri v2 WebView.
  * Returns `false` in pure browser, Vite preview, SSR, and Vitest Node environments.
@@ -61,6 +90,13 @@ export function isTauriRuntime(): boolean {
   }
   const globals = window as unknown as TauriWindowGlobals;
   return Boolean(globals.__TAURI_INTERNALS__ || globals.__TAURI__);
+}
+
+// Warm Tauri API modules immediately on startup so pointer-driven calls like
+// startWindowDrag() do not pay dynamic import latency during an active drag gesture.
+if (isTauriRuntime()) {
+  void loadCoreModule().catch(() => {});
+  void loadWindowModule().catch(() => {});
 }
 
 /**
@@ -74,7 +110,7 @@ export async function setClickThrough(ignore: boolean): Promise<void> {
   }
 
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke } = await loadCoreModule();
     await invoke("set_click_through", { ignore });
     return;
   } catch {
@@ -82,7 +118,7 @@ export async function setClickThrough(ignore: boolean): Promise<void> {
   }
 
   try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const { getCurrentWindow } = await loadWindowModule();
     await getCurrentWindow().setIgnoreCursorEvents(ignore);
   } catch (err) {
     console.warn("[tauriBridge] setClickThrough failed:", err);
@@ -103,7 +139,7 @@ export async function startWindowDrag(): Promise<void> {
   }
 
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke } = await loadCoreModule();
     await invoke("start_window_drag");
     return;
   } catch {
@@ -111,7 +147,7 @@ export async function startWindowDrag(): Promise<void> {
   }
 
   try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const { getCurrentWindow } = await loadWindowModule();
     await getCurrentWindow().startDragging();
   } catch (err) {
     console.warn("[tauriBridge] startWindowDrag failed:", err);

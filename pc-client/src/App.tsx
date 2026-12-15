@@ -40,6 +40,12 @@ import {
 } from "./renderer/PetCanvas";
 import { SpeechBubble } from "./renderer/SpeechBubble";
 import {
+  LocalPetBrain,
+  loadPetAppSettings,
+  savePetAppSettings,
+  type PetAppSettings,
+} from "./ws/localBrain";
+import {
   DEFAULT_PET_STATE,
   extractStateSnapshot,
   type AbortReason,
@@ -127,26 +133,14 @@ export interface ContextMenuPosition {
 /**
  * Computes whether the transparent Tauri overlay window should ignore OS cursor events.
  *
- * Safety invariants:
- * 1. Tray "Click-Through Lock" (`clickThroughLocked === true`) always wins -> `true`.
- * 2. Otherwise, click-through is NEVER enabled while the character, speech bubble,
- *    status badge, context menu, or DebugPanel is hovered or open -> `false`.
+ * Safety invariant:
+ * Enabling `set_ignore_cursor_events(true)` when idle causes the OS to stop delivering
+ * all pointer/hover events to the WebView, permanently deadlocking dragging, clicking,
+ * and right-click menus. Therefore click-through is ONLY enabled when the user explicitly
+ * toggles "Click-Through Lock" in the system tray (`clickThroughLocked === true`).
  */
 export function computeClickThroughIgnore(signals: ClickThroughSignals): boolean {
-  if (signals.clickThroughLocked) {
-    return true;
-  }
-
-  const interactiveActive =
-    signals.isHoveringCharacter ||
-    signals.isHoveringBubble ||
-    signals.isHoveringDebugPanel ||
-    signals.isHoveringContextMenu ||
-    signals.isHoveringStatusBadge ||
-    signals.isContextMenuOpen ||
-    signals.isDebugPanelOpen;
-
-  return !interactiveActive;
+  return Boolean(signals.clickThroughLocked);
 }
 
 /** Clamps a floating context menu coordinate inside the current viewport bounds. */
@@ -302,11 +296,15 @@ export function shouldFlushOnAudioEnd(
 }
 
 export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
-  const [client] = useState<PetWsClient>(
+  const [appSettings, setAppSettings] = useState<PetAppSettings>(() =>
+    loadPetAppSettings(wsUrl),
+  );
+
+  const [client, setClient] = useState<PetWsClient>(
     () =>
       injectedClient ??
       new PetWsClient({
-        ...(wsUrl ? { url: wsUrl } : {}),
+        url: loadPetAppSettings(wsUrl).wsUrl,
         maxLogEntries: MAX_LOG_ENTRIES,
       }),
   );
@@ -331,6 +329,49 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [logs, setLogs] = useState<WsLogEntry[]>(() =>
     client.getLogs().slice(-MAX_LOG_ENTRIES),
   );
+
+  const localBrainRef = useRef<LocalPetBrain | null>(null);
+  if (!localBrainRef.current) {
+    localBrainRef.current = new LocalPetBrain(
+      DEFAULT_PET_STATE,
+      appSettings,
+      {
+        onIntent: (frame) => {
+          const applied = applyIntentFrame(intentStateRef.current, frame);
+          if (applied.ignored) {
+            return;
+          }
+          intentStateRef.current = applied.state;
+          setIntentState(applied.state);
+          if (frame.speech_text.length > 0 || frame.emotion === "thinking") {
+            setBubbleMessageKey((prev) => prev + 1);
+          }
+        },
+        onStateSync: (snapshot) => {
+          petStateRef.current = snapshot;
+          setPetState(snapshot);
+        },
+        onLog: (entry) => {
+          setLogs((prev) => {
+            const next = [...prev, entry];
+            return next.length > MAX_LOG_ENTRIES
+              ? next.slice(-MAX_LOG_ENTRIES)
+              : next;
+          });
+        },
+      },
+    );
+  }
+
+  useEffect(() => {
+    localBrainRef.current?.updateSettings(appSettings);
+  }, [appSettings]);
+
+  useEffect(() => {
+    return () => {
+      localBrainRef.current?.dispose();
+    };
+  }, []);
 
   // P1 live voice playback / capture state
   const [isRecording, setIsRecording] = useState(false);
@@ -715,10 +756,17 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handlePetHead = useCallback(
     (intensity: number) => {
-      client.sendEvent("pet_head", "mouse_click", {
-        intensity,
-        text: null,
-      });
+      if (client.isConnected()) {
+        client.sendEvent("pet_head", "mouse_click", {
+          intensity,
+          text: null,
+        });
+      } else {
+        localBrainRef.current?.handleEvent("pet_head", "mouse_click", {
+          intensity,
+          text: null,
+        });
+      }
     },
     [client],
   );
@@ -758,6 +806,24 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     client.connect();
   }, [client]);
 
+  const handleSaveAppSettings = useCallback(
+    (next: PetAppSettings) => {
+      setAppSettings(next);
+      savePetAppSettings(next);
+      localBrainRef.current?.updateSettings(next);
+      if (!injectedClient && next.wsUrl !== client.url) {
+        client.disconnect();
+        setClient(
+          new PetWsClient({
+            url: next.wsUrl,
+            maxLogEntries: MAX_LOG_ENTRIES,
+          }),
+        );
+      }
+    },
+    [client, injectedClient],
+  );
+
   const handleClearLogs = useCallback(() => {
     client.clearLogs();
     setLogs([]);
@@ -765,7 +831,11 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleSendEvent = useCallback(
     (name: EventName, source: string, payload?: EventPayload) => {
-      client.sendEvent(name, source, payload);
+      if (client.isConnected()) {
+        client.sendEvent(name, source, payload);
+      } else {
+        localBrainRef.current?.handleEvent(name, source, payload);
+      }
     },
     [client],
   );
@@ -773,7 +843,13 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const handleSendText = useCallback(
     (text: string) => {
       void audioPlayerRef.current?.resume();
-      client.sendTextInput(text, "debug_panel");
+      if (client.isConnected()) {
+        client.sendTextInput(text, "debug_panel");
+      } else {
+        localBrainRef.current?.handleEvent("text_input", "debug_panel", {
+          text,
+        });
+      }
     },
     [client],
   );
@@ -801,8 +877,12 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       intentStateRef.current = nextState;
       setIntentState(nextState);
 
-      // 4. Mark turn aborted in client & emit `abort` frame.
-      client.sendAbort(targetTurnId, reason);
+      // 4. Mark turn aborted in client & emit `abort` frame (or cancel local brain turn).
+      if (client.isConnected()) {
+        client.sendAbort(targetTurnId, reason);
+      } else {
+        localBrainRef.current?.abortActiveTurn(reason);
+      }
       return targetTurnId;
     },
     [client],
@@ -962,16 +1042,19 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleMenuToggleDnd = useCallback(() => {
     setContextMenu(null);
-    client.sendEvent("dnd_changed", "context_menu", {
+    handleSendEvent("dnd_changed", "context_menu", {
       enabled: !petState.dnd_mode,
       reason: "manual_toggle",
     });
-  }, [client, petState.dnd_mode]);
+  }, [handleSendEvent, petState.dnd_mode]);
 
   const handleMenuReconnect = useCallback(() => {
     setContextMenu(null);
     handleReconnect();
   }, [handleReconnect]);
+
+  const isLocalMode =
+    connectionStatus === "reconnecting" || connectionStatus === "disconnected";
 
   const displayPetState = useMemo<PetStateSnapshot>(
     () => ({
@@ -1005,10 +1088,12 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         onMouseLeave={() => setIsHoveringStatusBadge(false)}
       >
         <span
-          className={`pet-status-dot is-${connectionStatus}`}
+          className={`pet-status-dot ${isLocalMode ? "is-connected" : `is-${connectionStatus}`}`}
           aria-hidden="true"
         />
-        <span>{CONNECTION_STATUS_LABELS[connectionStatus]}</span>
+        <span>
+          {isLocalMode ? "本地模式" : CONNECTION_STATUS_LABELS[connectionStatus]}
+        </span>
         {isRecording && <span data-testid="pet-recording-badge">· 🎙️ 录音中</span>}
         {isSpeaking && <span data-testid="pet-speaking-badge">· 🔊 播放中</span>}
         {clickThroughLocked && (
@@ -1036,7 +1121,7 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           action={intentState.lastAction}
           actionTriggerKey={intentState.actionSeq}
           dndMode={petState.dnd_mode}
-          connected={connectionStatus === "connected"}
+          connected={connectionStatus === "connected" || isLocalMode}
           isStreaming={intentState.isStreaming}
           width={canvasWidth}
           height={canvasHeight}
@@ -1047,7 +1132,7 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         />
       </main>
 
-      {/* Collapsible Hardware Simulator Debug Panel */}
+      {/* Collapsible Desktop Control Panel */}
       {isDebugPanelOpen && (
         <div
           style={DEBUG_PANEL_HOST_STYLE}
@@ -1073,6 +1158,9 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             isRecording={isRecording}
             isSpeaking={isSpeaking}
             voiceError={voiceError}
+            isLocalMode={isLocalMode}
+            appSettings={appSettings}
+            onSaveAppSettings={handleSaveAppSettings}
           />
         </div>
       )}

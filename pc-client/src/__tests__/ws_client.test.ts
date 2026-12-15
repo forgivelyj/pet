@@ -1188,8 +1188,8 @@ describe("App click-through safety, context menu clamping & SSR smoke", () => {
     isDebugPanelOpen: false,
   };
 
-  it("enables click-through only when unlocked and no interactive UI is hovered or open", () => {
-    expect(computeClickThroughIgnore(idleSignals)).toBe(true);
+  it("keeps cursor events enabled when unlocked so dragging and clicks are never deadlocked", () => {
+    expect(computeClickThroughIgnore(idleSignals)).toBe(false);
     expect(
       computeClickThroughIgnore({ ...idleSignals, isHoveringCharacter: true }),
     ).toBe(false);
