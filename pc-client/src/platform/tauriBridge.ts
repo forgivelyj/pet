@@ -1,0 +1,243 @@
+/**
+ * Tauri v2 / Browser Platform Bridge
+ *
+ * Wraps native desktop overlay controls (click-through, window dragging,
+ * always-on-top) and platform event listeners (P1 OS environment monitor).
+ * Degrades to safe no-ops in pure browser / Vite preview / Vitest environments.
+ */
+
+export type UnlistenFn = () => void;
+
+export type PlatformEventSubscriber = <T>(
+  eventName: PetPlatformEventName,
+  handler: (payload: T) => void,
+) => Promise<UnlistenFn>;
+
+export const PET_PLATFORM_EVENTS = {
+  DND_CHANGED: "pet://dnd_changed",
+  SYSTEM_IDLE: "pet://system_idle",
+  CLICK_THROUGH_LOCK_CHANGED: "pet://click_through_lock_changed",
+} as const;
+
+export type PetPlatformEventName =
+  | (typeof PET_PLATFORM_EVENTS)[keyof typeof PET_PLATFORM_EVENTS]
+  | (string & {});
+
+/** P1 payload emitted by src-tauri/src/env_monitor.rs on `pet://dnd_changed`. */
+export interface DndChangedPlatformPayload {
+  enabled: boolean;
+  reason: string;
+  timestamp: number;
+}
+
+/** P1 payload emitted by src-tauri/src/env_monitor.rs on `pet://system_idle`. */
+export interface SystemIdlePlatformPayload {
+  enabled: boolean;
+  idle_seconds: number;
+  timestamp: number;
+}
+
+/** Backwards-compatible aliases preserved from P0. */
+export type PlatformDndChangedPayload = DndChangedPlatformPayload;
+export type PlatformSystemIdlePayload = SystemIdlePlatformPayload;
+
+/** Payload emitted by src-tauri/src/lib.rs tray menu on `pet://click_through_lock_changed`. */
+export interface PlatformClickThroughLockPayload {
+  locked: boolean;
+}
+
+interface TauriWindowGlobals {
+  __TAURI_INTERNALS__?: unknown;
+  __TAURI__?: unknown;
+}
+
+/**
+ * Safely detects whether the app is running inside a Tauri v2 WebView.
+ * Returns `false` in pure browser, Vite preview, SSR, and Vitest Node environments.
+ */
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const globals = window as unknown as TauriWindowGlobals;
+  return Boolean(globals.__TAURI_INTERNALS__ || globals.__TAURI__);
+}
+
+/**
+ * Enables or disables mouse click-through on the transparent overlay window.
+ * Calls custom Rust command `set_click_through` first, with fallback to the
+ * Tauri v2 Window API. No-op outside Tauri.
+ */
+export async function setClickThrough(ignore: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_click_through", { ignore });
+    return;
+  } catch {
+    // Fall back to direct Tauri v2 window API below.
+  }
+
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().setIgnoreCursorEvents(ignore);
+  } catch (err) {
+    console.warn("[tauriBridge] setClickThrough failed:", err);
+  }
+}
+
+/** Alias matching architecture.md §2.2 naming. */
+export const setIgnoreCursorEvents = setClickThrough;
+
+/**
+ * Initiates native OS frameless window dragging while the primary pointer is down.
+ * Calls custom Rust command `start_window_drag` first, with fallback to the
+ * Tauri v2 Window API. No-op outside Tauri.
+ */
+export async function startWindowDrag(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("start_window_drag");
+    return;
+  } catch {
+    // Fall back to direct Tauri v2 window API below.
+  }
+
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().startDragging();
+  } catch (err) {
+    console.warn("[tauriBridge] startWindowDrag failed:", err);
+  }
+}
+
+/**
+ * Toggles the native always-on-top window flag.
+ * Calls custom Rust command `set_always_on_top` first, with fallback to the
+ * Tauri v2 Window API. No-op outside Tauri.
+ */
+export async function setAlwaysOnTop(flag: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_always_on_top", { alwaysOnTop: flag });
+    return;
+  } catch {
+    // Fall back to direct Tauri v2 window API below.
+  }
+
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().setAlwaysOnTop(flag);
+  } catch (err) {
+    console.warn("[tauriBridge] setAlwaysOnTop failed:", err);
+  }
+}
+
+/**
+ * Subscribes to native Tauri v2 events (e.g. P1 `pet://dnd_changed`, `pet://system_idle`).
+ * Returns an async unlisten function; degrades to a safe no-op outside Tauri.
+ */
+export async function listenPlatformEvent<T>(
+  eventName: PetPlatformEventName,
+  handler: (payload: T) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    const unlisten = await listen<T>(eventName, (event) => {
+      handler(event.payload);
+    });
+    return unlisten;
+  } catch (err) {
+    console.warn(
+      `[tauriBridge] listenPlatformEvent("${eventName}") failed:`,
+      err,
+    );
+    return () => {};
+  }
+}
+
+/**
+ * Subscribes to Rust `env_monitor.rs` fullscreen DND transitions (`pet://dnd_changed`).
+ * Safe no-op returning an empty unlisten function outside Tauri.
+ */
+export async function listenDndChanged(
+  handler: (payload: DndChangedPlatformPayload) => void,
+  subscribe: PlatformEventSubscriber = listenPlatformEvent,
+): Promise<UnlistenFn> {
+  return subscribe<DndChangedPlatformPayload>(
+    PET_PLATFORM_EVENTS.DND_CHANGED,
+    (payload) => {
+      if (!payload || typeof payload.enabled !== "boolean") {
+        return;
+      }
+      handler({
+        enabled: payload.enabled,
+        reason:
+          typeof payload.reason === "string" && payload.reason.length > 0
+            ? payload.reason
+            : "fullscreen_app",
+        timestamp:
+          typeof payload.timestamp === "number" && Number.isFinite(payload.timestamp)
+            ? payload.timestamp
+            : Math.floor(Date.now() / 1000),
+      });
+    },
+  );
+}
+
+/**
+ * Subscribes to Rust `env_monitor.rs` system idle transitions (`pet://system_idle`).
+ * Safe no-op returning an empty unlisten function outside Tauri.
+ */
+export async function listenSystemIdle(
+  handler: (payload: SystemIdlePlatformPayload) => void,
+  subscribe: PlatformEventSubscriber = listenPlatformEvent,
+): Promise<UnlistenFn> {
+  return subscribe<SystemIdlePlatformPayload>(
+    PET_PLATFORM_EVENTS.SYSTEM_IDLE,
+    (payload) => {
+      if (!payload || typeof payload.enabled !== "boolean") {
+        return;
+      }
+      handler({
+        enabled: payload.enabled,
+        idle_seconds:
+          typeof payload.idle_seconds === "number" &&
+          Number.isFinite(payload.idle_seconds) &&
+          payload.idle_seconds >= 0
+            ? Math.floor(payload.idle_seconds)
+            : 0,
+        timestamp:
+          typeof payload.timestamp === "number" && Number.isFinite(payload.timestamp)
+            ? payload.timestamp
+            : Math.floor(Date.now() / 1000),
+      });
+    },
+  );
+}
+
+export const tauriBridge = {
+  isTauriRuntime,
+  setClickThrough,
+  setIgnoreCursorEvents,
+  startWindowDrag,
+  setAlwaysOnTop,
+  listenPlatformEvent,
+  listenDndChanged,
+  listenSystemIdle,
+} as const;

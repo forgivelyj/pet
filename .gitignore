@@ -1,5 +1,28 @@
+# Python / DB / Env
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+*.egg-info/
+.env
+.env.local
+pet-core/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Node / Vite
+node_modules/
+pc-client/dist/
+*.tsbuildinfo
+
+# Rust / Tauri
+pc-client/src-tauri/target/
+pc-client/src-tauri/gen/schemas/
+
+# OS / Logs
+.DS_Store
+*.log
