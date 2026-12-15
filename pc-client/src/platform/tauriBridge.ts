@@ -267,6 +267,35 @@ export async function listenSystemIdle(
   );
 }
 
+export interface NativeLlmChatParams {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userText: string;
+}
+
+/**
+ * Executes an OpenAI-compatible chat completion natively from the Rust host
+ * to bypass WebView CORS restrictions. Returns `null` outside Tauri runtime.
+ */
+export async function llmChatCompletion(
+  params: NativeLlmChatParams,
+): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+
+  const { invoke } = await loadCoreModule();
+  return invoke<string>("llm_chat_completion", {
+    baseUrl: params.baseUrl,
+    apiKey: params.apiKey,
+    model: params.model,
+    systemPrompt: params.systemPrompt,
+    userText: params.userText,
+  });
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
@@ -276,4 +305,5 @@ export const tauriBridge = {
   listenPlatformEvent,
   listenDndChanged,
   listenSystemIdle,
+  llmChatCompletion,
 } as const;

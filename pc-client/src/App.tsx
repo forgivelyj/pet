@@ -1118,7 +1118,11 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           aria-hidden="true"
         />
         <span>
-          {isLocalMode ? "本地模式" : CONNECTION_STATUS_LABELS[connectionStatus]}
+          {isLocalMode
+            ? appSettings.llmApiKey.length > 0
+              ? "直连 AI"
+              : "本地模式"
+            : CONNECTION_STATUS_LABELS[connectionStatus]}
         </span>
         {isRecording && <span data-testid="pet-recording-badge">· 🎙️ 录音中</span>}
         {isSpeaking && <span data-testid="pet-speaking-badge">· 🔊 播放中</span>}

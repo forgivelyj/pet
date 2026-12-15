@@ -10,6 +10,7 @@
  * - Persists connection & model settings in localStorage safely
  */
 
+import { tauriBridge } from "../platform/tauriBridge";
 import {
   ACTIONS,
   EMOTIONS,
@@ -21,6 +22,96 @@ import {
   type PetStateSnapshot,
   type WsLogEntry,
 } from "../types/protocol";
+
+export function normalizeChatCompletionsUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/chat/completions")) {
+    return trimmed;
+  }
+  return `${trimmed}/chat/completions`;
+}
+
+export async function requestOpenAICompatible(
+  settings: PetAppSettings,
+  userText: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const baseUrl = settings.llmBaseUrl.trim();
+  const apiKey = settings.llmApiKey.trim();
+  const model = settings.llmModel.trim() || "gpt-4o-mini";
+
+  if (!apiKey) {
+    throw new Error("请先填写 API Key");
+  }
+
+  // 1. Inside Tauri desktop app, call native Rust HTTP to bypass WebView CORS restrictions.
+  const nativeReply = await tauriBridge.llmChatCompletion({
+    baseUrl,
+    apiKey,
+    model,
+    systemPrompt: LOCAL_SYSTEM_PROMPT,
+    userText,
+  });
+  if (nativeReply !== null) {
+    return nativeReply;
+  }
+
+  // 2. Fallback to browser fetch() when running in pure Vite/Web preview.
+  const endpoint = normalizeChatCompletionsUrl(baseUrl);
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: LOCAL_SYSTEM_PROMPT },
+        { role: "user", content: userText },
+      ],
+      stream: false,
+    }),
+    signal,
+  });
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = (await res.text()).slice(0, 160);
+    } catch {
+      // ignore
+    }
+    throw new Error(detail ? `HTTP ${res.status} - ${detail}` : `HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return data.choices?.[0]?.message?.content?.trim() ?? "";
+}
+
+export async function testLlmConnection(
+  settings: PetAppSettings,
+): Promise<{ ok: boolean; message: string }> {
+  const started = Date.now();
+  try {
+    const raw = await requestOpenAICompatible(
+      settings,
+      "你好，请用一句话简短打个招呼。",
+    );
+    const ms = Date.now() - started;
+    const parsed = parseEmotionActionPrefix(raw);
+    const preview = (parsed.body || raw).slice(0, 28);
+    return { ok: true, message: `✅ 连接成功 (${ms}ms): ${preview}` };
+  } catch (err) {
+    const msg =
+      typeof err === "string"
+        ? err
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    return { ok: false, message: `❌ ${msg}` };
+  }
+}
 
 export interface PetAppSettings {
   wsUrl: string;
@@ -513,30 +604,7 @@ export class LocalPetBrain {
     userText: string,
     signal: AbortSignal,
   ): Promise<string> {
-    const endpoint = `${this.settings.llmBaseUrl.replace(/\/+$/, "")}/chat/completions`;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.settings.llmApiKey}`,
-      },
-      body: JSON.stringify({
-        model: this.settings.llmModel,
-        messages: [
-          { role: "system", content: LOCAL_SYSTEM_PROMPT },
-          { role: "user", content: userText },
-        ],
-        stream: false,
-      }),
-      signal,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return data.choices?.[0]?.message?.content?.trim() ?? "";
+    return requestOpenAICompatible(this.settings, userText, signal);
   }
 
   private emitIntent(frame: IntentFrame): void {

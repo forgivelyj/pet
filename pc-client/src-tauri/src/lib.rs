@@ -167,6 +167,77 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn normalize_chat_completions_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/chat/completions")
+    }
+}
+
+/// Perform an OpenAI-compatible chat completion natively from Rust to avoid
+/// WebView CORS restrictions against third-party LLM endpoints.
+#[tauri::command]
+async fn llm_chat_completion(
+    base_url: String,
+    api_key: String,
+    model: String,
+    system_prompt: String,
+    user_text: String,
+) -> Result<String, String> {
+    let endpoint = normalize_chat_completions_url(&base_url);
+    if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+        return Err("Base URL 必须以 http:// 或 https:// 开头".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|err| format!("创建 HTTP 客户端失败: {err}"))?;
+
+    let payload = serde_json::json!({
+        "model": model.trim(),
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_text }
+        ],
+        "stream": false
+    });
+
+    let response = client
+        .post(&endpoint)
+        .header("Authorization", format!("Bearer {}", api_key.trim()))
+        .header("Content-Type", "application/json")
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|err| format!("网络请求失败 ({endpoint}): {err}"))?;
+
+    let status = response.status();
+    let body_text = response
+        .text()
+        .await
+        .map_err(|err| format!("读取响应失败: {err}"))?;
+
+    if !status.is_success() {
+        let preview: String = body_text.chars().take(180).collect();
+        return Err(format!("HTTP {} - {}", status.as_u16(), preview));
+    }
+
+    let parsed: serde_json::Value = serde_json::from_str(&body_text)
+        .map_err(|err| format!("解析模型 JSON 失败: {err}"))?;
+
+    let content = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "模型返回内容为空，请检查模型名称与接口格式".to_string())?;
+
+    Ok(content)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -180,6 +251,7 @@ pub fn run() {
             set_click_through,
             start_window_drag,
             set_always_on_top,
+            llm_chat_completion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Desktop Pet Tauri application");
@@ -187,7 +259,23 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::ClickThroughLockState;
+    use super::{normalize_chat_completions_url, ClickThroughLockState};
+
+    #[test]
+    fn normalize_chat_completions_url_avoids_duplicate_suffix() {
+        assert_eq!(
+            normalize_chat_completions_url("https://api.openai.com/v1"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_completions_url("https://api.deepseek.com/v1/"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_completions_url("https://api.deepseek.com/v1/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+    }
 
     #[test]
     fn click_through_lock_defaults_to_unlocked() {

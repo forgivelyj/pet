@@ -32,6 +32,7 @@ import type {
   WsConnectionStatus,
   WsLogEntry,
 } from "../types/protocol";
+import { testLlmConnection } from "../ws/localBrain";
 
 export type WsLogFilter = "all" | "intent" | "event" | "system";
 
@@ -394,6 +395,11 @@ export function DebugPanel({
     appSettings?.llmModel ?? "gpt-4o-mini",
   );
   const [settingsSavedHint, setSettingsSavedHint] = useState(false);
+  const [testingLlm, setTestingLlm] = useState(false);
+  const [testFeedback, setTestFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [petIntensity, setPetIntensity] = useState(DEFAULT_PET_HEAD_INTENSITY);
   const [textInput, setTextInput] = useState("");
   const [logFilter, setLogFilter] = useState<WsLogFilter>("all");
@@ -620,7 +626,11 @@ export function DebugPanel({
           />
           <span data-tauri-drag-region>桌宠控制面板</span>
           <span style={STATUS_TEXT_STYLE} data-tauri-drag-region>
-            {isLocalMode ? "本地模式" : CONNECTION_LABELS[connectionStatus]}
+            {isLocalMode
+              ? appSettings?.llmApiKey
+                ? "直连 AI"
+                : "本地模式"
+              : CONNECTION_LABELS[connectionStatus]}
           </span>
         </h2>
 
@@ -632,6 +642,7 @@ export function DebugPanel({
               onClick={() => {
                 setShowSettings((prev) => !prev);
                 setSettingsSavedHint(false);
+                setTestFeedback(null);
               }}
               aria-expanded={showSettings}
               data-testid="debug-settings-btn"
@@ -709,7 +720,7 @@ export function DebugPanel({
                   className="debug-panel__input"
                   value={draftBaseUrl}
                   onChange={(e) => setDraftBaseUrl(e.target.value)}
-                  placeholder="直连 LLM Base URL (OpenAI 兼容)"
+                  placeholder="直连 LLM Base URL (如 https://api.deepseek.com/v1)"
                   aria-label="LLM Base URL"
                 />
                 <input
@@ -726,9 +737,34 @@ export function DebugPanel({
                     className="debug-panel__input"
                     value={draftModel}
                     onChange={(e) => setDraftModel(e.target.value)}
-                    placeholder="模型名称 (如 gpt-4o-mini)"
+                    placeholder="模型名称 (如 deepseek-chat / gpt-4o-mini)"
                     aria-label="LLM 模型"
                   />
+                  <button
+                    type="button"
+                    className="debug-panel__btn"
+                    disabled={testingLlm || draftApiKey.trim().length === 0}
+                    data-testid="debug-settings-test-btn"
+                    onClick={() => {
+                      const nextSettings = {
+                        wsUrl: draftWsUrl.trim() || wsUrl,
+                        llmBaseUrl:
+                          draftBaseUrl.trim() || "https://api.openai.com/v1",
+                        llmApiKey: draftApiKey.trim(),
+                        llmModel: draftModel.trim() || "gpt-4o-mini",
+                      };
+                      onSaveAppSettings(nextSettings);
+                      setSettingsSavedHint(false);
+                      setTestingLlm(true);
+                      setTestFeedback(null);
+                      void testLlmConnection(nextSettings).then((result) => {
+                        setTestingLlm(false);
+                        setTestFeedback(result);
+                      });
+                    }}
+                  >
+                    {testingLlm ? "测试中…" : "测试"}
+                  </button>
                   <button
                     type="submit"
                     className="debug-panel__btn debug-panel__btn--primary"
@@ -740,6 +776,19 @@ export function DebugPanel({
                 {settingsSavedHint && (
                   <span style={{ fontSize: 11, color: "var(--pet-success)" }}>
                     已保存配置
+                  </span>
+                )}
+                {testFeedback && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: testFeedback.ok
+                        ? "var(--pet-success)"
+                        : "var(--pet-danger)",
+                      wordBreak: "break-word",
+                    }}
+                  >
+                    {testFeedback.message}
                   </span>
                 )}
               </form>
@@ -754,7 +803,11 @@ export function DebugPanel({
               <span style={CHIP_STYLE} title={wsUrl}>
                 <span>{isLocalMode ? "模式" : "WS"}</span>
                 <span style={CHIP_VALUE_STYLE}>
-                  {isLocalMode ? "本地独立运行（无需后端）" : wsUrl}
+                  {isLocalMode
+                    ? appSettings?.llmApiKey
+                      ? `直连 AI (${appSettings.llmModel})`
+                      : "本地离线（可在「设置」填 API Key）"
+                    : wsUrl}
                 </span>
               </span>
 
