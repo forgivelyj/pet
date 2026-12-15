@@ -1967,6 +1967,39 @@ describe("DebugPanel — P1 voice controls SSR smoke test", () => {
     );
     expect(htmlWithoutVoice).not.toContain('data-testid="debug-voice-section"');
   });
+
+  it("hides experimental vehicle controls by default in desktop mode and shows them when opted in", () => {
+    const baseProps = {
+      isOpen: true,
+      onClose: () => {},
+      connectionStatus: "connected" as const,
+      wsUrl: "ws://127.0.0.1:8765/ws/pet",
+      petState: DEFAULT_PET_STATE,
+      activeL2TurnId: null,
+      logs: [],
+      onClearLogs: () => {},
+      onSendEvent: () => {},
+      onSendText: () => {},
+      onAbort: () => {},
+    };
+
+    const htmlDefault = renderToStaticMarkup(createElement(DebugPanel, baseProps));
+    expect(htmlDefault).toContain("桌宠控制面板");
+    expect(htmlDefault).toContain('data-testid="debug-vehicle-toggle"');
+    expect(htmlDefault).not.toContain('data-testid="debug-hard-brake-btn"');
+    expect(htmlDefault).not.toContain('data-testid="debug-ignition-off-btn"');
+
+    const htmlExpanded = renderToStaticMarkup(
+      createElement(DebugPanel, {
+        ...baseProps,
+        defaultShowVehicleControls: true,
+      }),
+    );
+    expect(htmlExpanded).toContain('data-testid="debug-vehicle-controls"');
+    expect(htmlExpanded).toContain('data-testid="debug-hard-brake-btn"');
+    expect(htmlExpanded).toContain('data-testid="debug-ignition-off-btn"');
+  });
 });
+
 
 

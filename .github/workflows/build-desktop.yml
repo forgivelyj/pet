@@ -1,0 +1,128 @@
+name: Build Desktop App (Tauri v2)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feat/ai-desktop-pet
+    paths:
+      - "pc-client/**"
+      - ".github/workflows/build-desktop.yml"
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-desktop:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            platform: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            tauri_args: ""
+          - label: macos-aarch64
+            platform: macos-latest
+            rust_target: aarch64-apple-darwin
+            tauri_args: "--target aarch64-apple-darwin"
+          - label: macos-x86_64
+            platform: macos-latest
+            rust_target: x86_64-apple-darwin
+            tauri_args: "--target x86_64-apple-darwin"
+          - label: linux-x64
+            platform: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            tauri_args: ""
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pc-client/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "pc-client/src-tauri -> target"
+
+      - name: Install frontend dependencies
+        working-directory: pc-client
+        run: pnpm install --frozen-lockfile --config.strict-dep-builds=false
+
+      - name: Run frontend typecheck and tests
+        working-directory: pc-client
+        run: pnpm typecheck && pnpm test --run
+
+      - name: Build Tauri installers (Artifact build)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: pc-client
+          args: ${{ matrix.tauri_args }}
+
+      - name: Build & Publish Tauri installers (GitHub Release on v* tag)
+        if: "startsWith(github.ref, 'refs/tags/v')"
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: pc-client
+          tagName: ${{ github.ref_name }}
+          releaseName: "AI Desktop Pet ${{ github.ref_name }}"
+          releaseBody: |
+            AI Desktop Pet 多平台桌面安装包（Windows / macOS / Linux）。
+            下载对应平台安装包运行即可；如需后端对话能力，请按仓库 `README.md` 启动 `pet-core`。
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.tauri_args }}
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-desktop-pet-${{ matrix.label }}
+          path: |
+            pc-client/src-tauri/target/**/release/bundle/msi/*.msi
+            pc-client/src-tauri/target/**/release/bundle/nsis/*.exe
+            pc-client/src-tauri/target/**/release/bundle/dmg/*.dmg
+            pc-client/src-tauri/target/**/release/bundle/deb/*.deb
+            pc-client/src-tauri/target/**/release/bundle/rpm/*.rpm
+            pc-client/src-tauri/target/**/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
