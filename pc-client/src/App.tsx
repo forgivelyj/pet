@@ -997,7 +997,7 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         type="button"
         className="pet-status-badge"
         style={STATUS_BADGE_BUTTON_STYLE}
-        title="点击打开/折叠硬件模拟器（右键呼出菜单，快捷键 Ctrl+Shift+D）"
+        title="点击打开/折叠桌宠控制面板（右键呼出菜单，快捷键 Ctrl+Shift+D）"
         data-testid="pet-status-badge"
         onClick={handleToggleDebugPanel}
         onContextMenu={handleStatusBadgeContextMenu}
@@ -1100,7 +1100,7 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             onClick={handleMenuToggleDebugPanel}
           >
             <span>
-              {isDebugPanelOpen ? "折叠硬件模拟器面板" : "打开硬件模拟器面板"}
+              {isDebugPanelOpen ? "折叠桌宠控制面板" : "打开桌宠控制面板"}
             </span>
             <span className="context-menu__shortcut">Ctrl+Shift+D</span>
           </button>

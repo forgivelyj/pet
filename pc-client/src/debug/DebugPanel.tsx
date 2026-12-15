@@ -61,6 +61,8 @@ export interface DebugPanelProps {
   voiceError?: string | null;
   /** Optional extra hook slot for custom voice controls. */
   extraVoiceControls?: ReactNode;
+  /** Whether to expand experimental vehicle controls by default (default false in desktop mode). */
+  defaultShowVehicleControls?: boolean;
 }
 
 const DEBUG_SOURCE = "debug_panel";
@@ -356,9 +358,13 @@ export function DebugPanel({
   isSpeaking = false,
   voiceError = null,
   extraVoiceControls,
+  defaultShowVehicleControls = false,
 }: DebugPanelProps): ReactElement | null {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isLogsExpanded, setIsLogsExpanded] = useState(true);
+  const [showVehicleControls, setShowVehicleControls] = useState(
+    defaultShowVehicleControls,
+  );
   const [petIntensity, setPetIntensity] = useState(DEFAULT_PET_HEAD_INTENSITY);
   const [textInput, setTextInput] = useState("");
   const [logFilter, setLogFilter] = useState<WsLogFilter>("all");
@@ -572,7 +578,7 @@ export function DebugPanel({
     <aside
       className={`debug-panel${isCollapsed ? " debug-panel--collapsed" : ""}`}
       style={PANEL_ROOT_STYLE}
-      aria-label="硬件模拟器调试面板"
+      aria-label="桌宠控制与调试面板"
       data-testid="debug-panel"
       onMouseDown={stopMouseDownPropagation}
     >
@@ -583,7 +589,7 @@ export function DebugPanel({
             className={`pet-status-dot is-${connectionStatus}`}
             aria-hidden="true"
           />
-          <span>硬件模拟器</span>
+          <span>桌宠控制面板</span>
           <span style={STATUS_TEXT_STYLE}>
             {CONNECTION_LABELS[connectionStatus]}
           </span>
@@ -744,10 +750,10 @@ export function DebugPanel({
             </form>
           </section>
 
-          {/* 3. Hardware Simulator Actions */}
-          <section className="debug-panel__section" aria-label="硬件事件模拟">
+          {/* 3. Desktop & Sensor Controls */}
+          <section className="debug-panel__section" aria-label="桌面互动与控制">
             <div className="debug-panel__section-title">
-              硬件模拟 / Sensors &amp; Control
+              桌面互动 / Desktop Controls
             </div>
 
             <label style={SLIDER_ROW_STYLE}>
@@ -794,31 +800,11 @@ export function DebugPanel({
               <button
                 type="button"
                 className="debug-panel__btn debug-panel__btn--warning"
-                onClick={handleHardBrake}
-                title='发送 shake (intensity: 0.9, reason: "hard_brake")'
-                data-testid="debug-hard-brake-btn"
-              >
-                模拟急刹车
-              </button>
-
-              <button
-                type="button"
-                className="debug-panel__btn debug-panel__btn--warning"
                 onClick={handleDesktopShake}
                 title='发送 shake (intensity: 0.8, reason: "desktop_shake")'
                 data-testid="debug-shake-btn"
               >
                 模拟晃动
-              </button>
-
-              <button
-                type="button"
-                className="debug-panel__btn"
-                onClick={handleVehicleIgnitionOff}
-                title="发送 vehicle_ignition_off (取消活跃 L2 并进入 sleepy)"
-                data-testid="debug-ignition-off-btn"
-              >
-                模拟熄火
               </button>
 
               <button
@@ -867,6 +853,46 @@ export function DebugPanel({
               >
                 唤醒活跃
               </button>
+            </div>
+
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="debug-panel__toggle"
+                onClick={() => setShowVehicleControls((prev) => !prev)}
+                aria-expanded={showVehicleControls}
+                data-testid="debug-vehicle-toggle"
+              >
+                {showVehicleControls ? "▾" : "▸"} 车载实验模拟（远期预留）
+              </button>
+
+              {showVehicleControls && (
+                <div
+                  className="debug-panel__actions"
+                  style={{ marginTop: 6 }}
+                  data-testid="debug-vehicle-controls"
+                >
+                  <button
+                    type="button"
+                    className="debug-panel__btn debug-panel__btn--warning"
+                    onClick={handleHardBrake}
+                    title='发送 shake (intensity: 0.9, reason: "hard_brake")'
+                    data-testid="debug-hard-brake-btn"
+                  >
+                    模拟急刹车
+                  </button>
+
+                  <button
+                    type="button"
+                    className="debug-panel__btn"
+                    onClick={handleVehicleIgnitionOff}
+                    title="发送 vehicle_ignition_off (取消活跃 L2 并进入 sleepy)"
+                    data-testid="debug-ignition-off-btn"
+                  >
+                    模拟熄火
+                  </button>
+                </div>
+              )}
             </div>
           </section>
 
