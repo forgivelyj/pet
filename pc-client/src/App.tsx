@@ -47,6 +47,10 @@ import {
   type PetAppSettings,
 } from "./ws/localBrain";
 import {
+  LocalSpeechRecognizer,
+  LocalSpeechSynthesizer,
+} from "./ws/localVoice";
+import {
   DEFAULT_PET_STATE,
   extractStateSnapshot,
   type AbortReason,
@@ -331,6 +335,19 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     client.getLogs().slice(-MAX_LOG_ENTRIES),
   );
 
+  const localSttRef = useRef<LocalSpeechRecognizer | null>(null);
+  const localTtsRef = useRef<LocalSpeechSynthesizer | null>(null);
+  const localL2SpeechBufferRef = useRef<{ turnId: string | null; text: string }>({
+    turnId: null,
+    text: "",
+  });
+  if (!localSttRef.current) {
+    localSttRef.current = new LocalSpeechRecognizer();
+  }
+  if (!localTtsRef.current) {
+    localTtsRef.current = new LocalSpeechSynthesizer();
+  }
+
   const localBrainRef = useRef<LocalPetBrain | null>(null);
   if (!localBrainRef.current) {
     localBrainRef.current = new LocalPetBrain(
@@ -346,6 +363,34 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           setIntentState(applied.state);
           if (frame.speech_text.length > 0 || frame.emotion === "thinking") {
             setBubbleMessageKey((prev) => prev + 1);
+          }
+
+          // Speak completed standalone L2 replies aloud via Web Speech TTS when not in DND.
+          if (frame.source_layer === "L2") {
+            if (frame.aborted) {
+              localL2SpeechBufferRef.current = { turnId: null, text: "" };
+              localTtsRef.current?.stop();
+              setIsSpeaking(false);
+            } else {
+              if (localL2SpeechBufferRef.current.turnId !== frame.turn_id) {
+                localL2SpeechBufferRef.current = {
+                  turnId: frame.turn_id,
+                  text: frame.speech_text,
+                };
+              } else if (frame.speech_text.length > 0) {
+                localL2SpeechBufferRef.current.text += frame.speech_text;
+              }
+              if (frame.is_final) {
+                const spokenText = localL2SpeechBufferRef.current.text.trim();
+                localL2SpeechBufferRef.current = { turnId: null, text: "" };
+                if (spokenText.length > 0 && !petStateRef.current.dnd_mode) {
+                  localTtsRef.current?.speak(spokenText, {
+                    onStart: () => setIsSpeaking(true),
+                    onEnd: () => setIsSpeaking(false),
+                  });
+                }
+              }
+            }
           }
         },
         onStateSync: (snapshot) => {
@@ -371,6 +416,8 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   useEffect(() => {
     return () => {
       localBrainRef.current?.dispose();
+      localSttRef.current?.abort();
+      localTtsRef.current?.stop();
     };
   }, []);
 
@@ -859,9 +906,11 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const triggerLocalBargeIn = useCallback(
     (reason: AbortReason = "user_barge_in"): string | null => {
-      // 1. Synchronous <10ms local Web Audio mute before any network round-trip.
+      // 1. Synchronous <10ms local Web Audio & Web Speech TTS mute before any round-trip.
       lastPlayedAudioTurnIdRef.current = null;
       audioPlayerRef.current?.flushAndStop();
+      localTtsRef.current?.stop();
+      setIsSpeaking(false);
 
       // 2. Capture active turn from either L2 intent stream or downlink audio stream.
       const activeIntentTurnId = intentStateRef.current.activeL2TurnId;
@@ -896,6 +945,13 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   }, [triggerLocalBargeIn]);
 
   const handleStopVoiceCapture = useCallback(() => {
+    if (localSttRef.current?.isActive) {
+      voiceCaptureActiveRef.current = false;
+      localSttRef.current.stop();
+      setIsRecording(false);
+      return;
+    }
+
     if (
       !voiceCaptureActiveRef.current &&
       !uplinkStreamOpenRef.current &&
@@ -926,10 +982,61 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     triggerLocalBargeIn("user_barge_in");
     void audioPlayerRef.current?.resume();
 
+    // Standalone / Direct AI mode: use browser/WebView Web Speech API STT when pet-core is offline.
     if (!client.isConnected()) {
-      const msg = "WebSocket 未连接，无法开始录音";
-      console.warn(`[App] ${msg}`);
-      setVoiceError(msg);
+      const stt = localSttRef.current;
+      if (!stt) {
+        setVoiceError("本地语音识别尚未就绪");
+        return;
+      }
+      voiceCaptureActiveRef.current = true;
+      const started = stt.start({
+        onStart: () => {
+          setIsRecording(true);
+          const listeningState: IntentTurnState = {
+            ...intentStateRef.current,
+            emotion: "listening",
+          };
+          intentStateRef.current = listeningState;
+          setIntentState(listeningState);
+        },
+        onResult: (transcript) => {
+          voiceCaptureActiveRef.current = false;
+          setIsRecording(false);
+          localBrainRef.current?.handleEvent("text_input", "voice_ptt", {
+            text: transcript,
+          });
+        },
+        onError: (msg) => {
+          voiceCaptureActiveRef.current = false;
+          setIsRecording(false);
+          setVoiceError(msg);
+          if (intentStateRef.current.emotion === "listening") {
+            const idleState: IntentTurnState = {
+              ...intentStateRef.current,
+              emotion: "idle",
+            };
+            intentStateRef.current = idleState;
+            setIntentState(idleState);
+          }
+        },
+        onEnd: () => {
+          voiceCaptureActiveRef.current = false;
+          setIsRecording(false);
+          if (intentStateRef.current.emotion === "listening") {
+            const idleState: IntentTurnState = {
+              ...intentStateRef.current,
+              emotion: "idle",
+            };
+            intentStateRef.current = idleState;
+            setIntentState(idleState);
+          }
+        },
+      });
+      if (!started) {
+        voiceCaptureActiveRef.current = false;
+        setIsRecording(false);
+      }
       return;
     }
 
@@ -991,9 +1098,9 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     void audioPlayerRef.current?.resume();
 
     if (!client.isConnected()) {
-      const msg = "WebSocket 未连接，无法发送模拟语音";
-      console.warn(`[App] ${msg}`);
-      setVoiceError(msg);
+      localBrainRef.current?.handleEvent("text_input", "voice_sim", {
+        text: "你好，今天天气真不错",
+      });
       return;
     }
 
