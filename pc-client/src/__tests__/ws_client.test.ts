@@ -9,6 +9,7 @@ import {
   shouldFlushOnAudioEnd,
 } from "../App";
 import { DebugPanel } from "../debug/DebugPanel";
+import { QuickActionDock } from "../renderer/QuickActionDock";
 import {
   PET_PLATFORM_EVENTS,
   listenDndChanged,
@@ -2000,6 +2001,55 @@ describe("DebugPanel — P1 voice controls SSR smoke test", () => {
     expect(htmlExpanded).toContain('data-testid="debug-ignition-off-btn"');
   });
 });
+
+describe("QuickActionDock — floating daily desktop controls", () => {
+  const baseProps = {
+    visible: true,
+    isChatOpen: false,
+    onToggleChat: () => {},
+    onCloseChat: () => {},
+    onSendText: () => {},
+    isStreaming: false,
+    isSpeaking: false,
+    isRecording: false,
+    onStartVoiceCapture: () => {},
+    onStopVoiceCapture: () => {},
+    onAbort: () => {},
+    dndMode: false,
+    onToggleDnd: () => {},
+    isSleepy: false,
+    onToggleSleep: () => {},
+    onOpenPanel: () => {},
+  };
+
+  it("renders quick pill controls, swaps PTT to abort while streaming, and opens inline mini chat bar", () => {
+    const htmlIdle = renderToStaticMarkup(createElement(QuickActionDock, baseProps));
+    expect(htmlIdle).toContain('data-testid="quick-action-dock"');
+    expect(htmlIdle).toContain('data-testid="quick-chat-toggle"');
+    expect(htmlIdle).toContain('data-testid="quick-ptt-btn"');
+    expect(htmlIdle).toContain('data-testid="quick-dnd-btn"');
+    expect(htmlIdle).toContain('data-testid="quick-sleep-btn"');
+    expect(htmlIdle).toContain('data-testid="quick-panel-btn"');
+    expect(htmlIdle).not.toContain('data-testid="quick-chat-bar"');
+    expect(htmlIdle).not.toContain('data-testid="quick-abort-btn"');
+
+    const htmlBusyChat = renderToStaticMarkup(
+      createElement(QuickActionDock, {
+        ...baseProps,
+        isChatOpen: true,
+        isStreaming: true,
+        isSleepy: true,
+        dndMode: true,
+      }),
+    );
+    expect(htmlBusyChat).toContain('data-testid="quick-chat-bar"');
+    expect(htmlBusyChat).toContain('data-testid="quick-chat-input"');
+    expect(htmlBusyChat).toContain('data-testid="quick-abort-btn"');
+    expect(htmlBusyChat).not.toContain('data-testid="quick-ptt-btn"');
+    expect(htmlBusyChat).toContain("☀️");
+  });
+});
+
 
 
 

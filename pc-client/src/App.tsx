@@ -38,6 +38,7 @@ import {
   DEFAULT_PET_HEAD_INTENSITY,
   PetCanvas,
 } from "./renderer/PetCanvas";
+import { QuickActionDock } from "./renderer/QuickActionDock";
 import { SpeechBubble } from "./renderer/SpeechBubble";
 import {
   LocalPetBrain,
@@ -380,6 +381,8 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   // Overlay UI & native desktop state
   const [isDebugPanelOpen, setIsDebugPanelOpen] = useState(false);
+  const [isQuickChatOpen, setIsQuickChatOpen] = useState(false);
+  const [isHoveringDock, setIsHoveringDock] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuPosition | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [clickThroughLocked, setClickThroughLocked] = useState(false);
@@ -1048,6 +1051,29 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     });
   }, [handleSendEvent, petState.dnd_mode]);
 
+  const isSleepy = intentState.emotion === "sleepy";
+
+  const handleToggleSleep = useCallback(() => {
+    setContextMenu(null);
+    if (isSleepy) {
+      handleSendEvent("system_idle", "quick_dock", {
+        enabled: false,
+        idle_seconds: 0,
+      });
+    } else {
+      handleSendEvent("system_idle", "quick_dock", {
+        enabled: true,
+        idle_seconds: 900,
+      });
+    }
+  }, [handleSendEvent, isSleepy]);
+
+  const handleMenuQuickChat = useCallback(() => {
+    setContextMenu(null);
+    setIsDebugPanelOpen(false);
+    setIsQuickChatOpen(true);
+  }, []);
+
   const handleMenuReconnect = useCallback(() => {
     setContextMenu(null);
     handleReconnect();
@@ -1130,6 +1156,31 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           onContextMenu={handleOpenContextMenu}
           onHoverCharacterChange={setIsHoveringCharacter}
         />
+
+        {!isDebugPanelOpen && (
+          <QuickActionDock
+            visible={isHoveringCharacter || isHoveringDock || isHoveringBubble}
+            isChatOpen={isQuickChatOpen}
+            onToggleChat={() => setIsQuickChatOpen((prev) => !prev)}
+            onCloseChat={() => setIsQuickChatOpen(false)}
+            onSendText={handleSendText}
+            isStreaming={intentState.isStreaming}
+            isSpeaking={isSpeaking}
+            isRecording={isRecording}
+            onStartVoiceCapture={handleStartVoiceCapture}
+            onStopVoiceCapture={handleStopVoiceCapture}
+            onAbort={handleAbort}
+            dndMode={petState.dnd_mode}
+            onToggleDnd={handleMenuToggleDnd}
+            isSleepy={isSleepy}
+            onToggleSleep={handleToggleSleep}
+            onOpenPanel={() => {
+              setIsQuickChatOpen(false);
+              setIsDebugPanelOpen(true);
+            }}
+            onHoverChange={setIsHoveringDock}
+          />
+        )}
       </main>
 
       {/* Collapsible Desktop Control Panel */}
@@ -1182,18 +1233,14 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             type="button"
             role="menuitem"
             className={`context-menu__item${
-              isDebugPanelOpen ? " context-menu__item--active" : ""
+              isQuickChatOpen ? " context-menu__item--active" : ""
             }`}
-            data-testid="menu-toggle-debug-panel"
-            onClick={handleMenuToggleDebugPanel}
+            data-testid="menu-quick-chat"
+            onClick={handleMenuQuickChat}
           >
-            <span>
-              {isDebugPanelOpen ? "折叠桌宠控制面板" : "打开桌宠控制面板"}
-            </span>
-            <span className="context-menu__shortcut">Ctrl+Shift+D</span>
+            <span>快捷对话</span>
+            <span className="context-menu__shortcut">💬</span>
           </button>
-
-          <div className="context-menu__divider" role="separator" />
 
           <button
             type="button"
@@ -1202,8 +1249,40 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             data-testid="menu-pet-head"
             onClick={handleMenuPetHead}
           >
-            <span>模拟摸头</span>
+            <span>摸摸头</span>
             <span className="context-menu__shortcut">L1</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              isSleepy ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-sleep"
+            onClick={handleToggleSleep}
+          >
+            <span>{isSleepy ? "唤醒桌宠" : "哄它小憩"}</span>
+            <span className="context-menu__shortcut">
+              {isSleepy ? "☀️" : "😴"}
+            </span>
+          </button>
+
+          <div className="context-menu__divider" role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              isDebugPanelOpen ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-debug-panel"
+            onClick={handleMenuToggleDebugPanel}
+          >
+            <span>
+              {isDebugPanelOpen ? "折叠设置与调试面板" : "打开设置与调试面板"}
+            </span>
+            <span className="context-menu__shortcut">Ctrl+Shift+D</span>
           </button>
 
           <button

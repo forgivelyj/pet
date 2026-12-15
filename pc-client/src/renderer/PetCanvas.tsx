@@ -1112,6 +1112,7 @@ export function PetCanvas({
   const hoverRef = useRef(false);
   const pointerTrackRef = useRef<PointerTrackState | null>(null);
   const suppressNextClickRef = useRef(false);
+  const lastHeadTapMsRef = useRef(0);
   const ripplesRef = useRef<PatRipple[]>([]);
 
   const [cursorMode, setCursorMode] = useState<"default" | "pointer" | "grabbing">(
@@ -1334,8 +1335,11 @@ export function PetCanvas({
 
       if (!active.dragStarted && active.inHeadRegion) {
         suppressNextClickRef.current = true;
+        const now = Date.now();
+        const isDoubleTap = now - lastHeadTapMsRef.current <= 340;
+        lastHeadTapMsRef.current = isDoubleTap ? 0 : now;
         emitPatRipple(x, y);
-        onPetHead?.(DEFAULT_PET_HEAD_INTENSITY);
+        onPetHead?.(isDoubleTap ? 0.9 : DEFAULT_PET_HEAD_INTENSITY);
       }
     },
     [controller, dndMode, emitPatRipple, getLocalCoords, height, onPetHead, updateHoverState, width],
