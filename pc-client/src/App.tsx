@@ -1082,6 +1082,31 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const isLocalMode =
     connectionStatus === "reconnecting" || connectionStatus === "disconnected";
 
+  // Keep QuickActionDock open with a 650ms grace delay so users can move smoothly
+  // from the pet down onto any toolbar button without it vanishing mid-motion.
+  const isDockHovered =
+    isHoveringCharacter || isHoveringDock || isHoveringBubble;
+  const [isDockVisible, setIsDockVisible] = useState(false);
+
+  useEffect(() => {
+    if (isDockHovered || isQuickChatOpen || isRecording || intentState.isStreaming || isSpeaking) {
+      setIsDockVisible(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsDockVisible(false);
+    }, 650);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    isDockHovered,
+    isQuickChatOpen,
+    isRecording,
+    intentState.isStreaming,
+    isSpeaking,
+  ]);
+
   const displayPetState = useMemo<PetStateSnapshot>(
     () => ({
       ...petState,
@@ -1146,45 +1171,50 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           onHoverChange={setIsHoveringBubble}
         />
 
-        <PetCanvas
-          emotion={intentState.emotion}
-          action={intentState.lastAction}
-          actionTriggerKey={intentState.actionSeq}
-          dndMode={petState.dnd_mode}
-          connected={connectionStatus === "connected" || isLocalMode}
-          isStreaming={intentState.isStreaming}
-          width={canvasWidth}
-          height={canvasHeight}
-          onPetHead={handlePetHead}
-          onDragStart={handleDragStart}
-          onContextMenu={handleOpenContextMenu}
-          onHoverCharacterChange={setIsHoveringCharacter}
-        />
-
-        {!isDebugPanelOpen && (
-          <QuickActionDock
-            visible={isHoveringCharacter || isHoveringDock || isHoveringBubble}
-            isChatOpen={isQuickChatOpen}
-            onToggleChat={() => setIsQuickChatOpen((prev) => !prev)}
-            onCloseChat={() => setIsQuickChatOpen(false)}
-            onSendText={handleSendText}
-            isStreaming={intentState.isStreaming}
-            isSpeaking={isSpeaking}
-            isRecording={isRecording}
-            onStartVoiceCapture={handleStartVoiceCapture}
-            onStopVoiceCapture={handleStopVoiceCapture}
-            onAbort={handleAbort}
+        <div
+          className="pet-interactive-cluster"
+          onMouseEnter={() => setIsHoveringDock(true)}
+          onMouseLeave={() => setIsHoveringDock(false)}
+        >
+          <PetCanvas
+            emotion={intentState.emotion}
+            action={intentState.lastAction}
+            actionTriggerKey={intentState.actionSeq}
             dndMode={petState.dnd_mode}
-            onToggleDnd={handleMenuToggleDnd}
-            isSleepy={isSleepy}
-            onToggleSleep={handleToggleSleep}
-            onOpenPanel={() => {
-              setIsQuickChatOpen(false);
-              setIsDebugPanelOpen(true);
-            }}
-            onHoverChange={setIsHoveringDock}
+            connected={connectionStatus === "connected" || isLocalMode}
+            isStreaming={intentState.isStreaming}
+            width={canvasWidth}
+            height={canvasHeight}
+            onPetHead={handlePetHead}
+            onDragStart={handleDragStart}
+            onContextMenu={handleOpenContextMenu}
+            onHoverCharacterChange={setIsHoveringCharacter}
           />
-        )}
+
+          {!isDebugPanelOpen && (
+            <QuickActionDock
+              visible={isDockVisible}
+              isChatOpen={isQuickChatOpen}
+              onToggleChat={() => setIsQuickChatOpen((prev) => !prev)}
+              onCloseChat={() => setIsQuickChatOpen(false)}
+              onSendText={handleSendText}
+              isStreaming={intentState.isStreaming}
+              isSpeaking={isSpeaking}
+              isRecording={isRecording}
+              onStartVoiceCapture={handleStartVoiceCapture}
+              onStopVoiceCapture={handleStopVoiceCapture}
+              onAbort={handleAbort}
+              dndMode={petState.dnd_mode}
+              onToggleDnd={handleMenuToggleDnd}
+              isSleepy={isSleepy}
+              onToggleSleep={handleToggleSleep}
+              onOpenPanel={() => {
+                setIsQuickChatOpen(false);
+                setIsDebugPanelOpen(true);
+              }}
+            />
+          )}
+        </div>
       </main>
 
       {/* Collapsible Desktop Control Panel */}

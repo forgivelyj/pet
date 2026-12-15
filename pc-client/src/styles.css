@@ -654,19 +654,28 @@ body,
    Floating Quick Action Dock & Mini Chat Bar
    -------------------------------------------------------------------------- */
 
+.pet-interactive-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: auto;
+}
+
 .quick-dock {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  padding-top: 10px;
+  margin-top: -6px;
   opacity: 0;
   transform: translateY(-4px);
   transition: opacity 0.18s ease, transform 0.18s ease;
   pointer-events: none;
 }
 
-.quick-dock.is-visible {
+.quick-dock.is-visible,
+.quick-dock:focus-within {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
