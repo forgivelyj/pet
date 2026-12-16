@@ -60,6 +60,7 @@ import {
   extractStateSnapshot,
   type AbortReason,
   type AudioEndFrame,
+  type Emotion,
   type EventName,
   type EventPayload,
   type PetStateSnapshot,
@@ -303,6 +304,33 @@ export function shouldFlushOnAudioEnd(
   }
 
   return true;
+}
+
+export const AUTO_NAP_IDLE_MS = 180_000;
+
+/**
+ * Returns how long (in ms) a transient expression should remain active before
+ * smoothly decaying back to `"idle"` once streaming/speech/recording/dragging ends.
+ * Returns `null` for resting states (`"idle"`, `"sleepy"`).
+ */
+export function getEmotionDecayMs(emotion: Emotion): number | null {
+  switch (emotion) {
+    case "surprised":
+      return 3500;
+    case "dizzy":
+      return 4500;
+    case "listening":
+      return 5000;
+    case "thinking":
+      return 6000;
+    case "happy":
+    case "shy":
+      return 7000;
+    case "idle":
+    case "sleepy":
+    default:
+      return null;
+  }
 }
 
 function SettingsWindowRoot({ wsUrl }: { wsUrl?: string }): ReactElement {
@@ -858,8 +886,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
      User Interaction & Hardware Simulator Handlers
      ------------------------------------------------------------------------ */
 
+  const [interactionTick, setInteractionTick] = useState(0);
+  const markUserInteraction = useCallback(() => {
+    setInteractionTick((n) => n + 1);
+  }, []);
+
   const handlePetHead = useCallback(
     (intensity: number) => {
+      markUserInteraction();
       if (client.isConnected()) {
         client.sendEvent("pet_head", "mouse_click", {
           intensity,
@@ -872,7 +906,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         });
       }
     },
-    [client],
+    [client, markUserInteraction],
   );
 
   const [isDraggingPet, setIsDraggingPet] = useState(false);
@@ -901,11 +935,12 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   );
 
   const handleDragStart = useCallback(() => {
+    markUserInteraction();
     setContextMenu(null);
     setIsDraggingPet(true);
     emitPlayfulReaction("surprised", "wiggle", "哎呀别拎我后颈皮喵~！");
     void tauriBridge.startWindowDrag();
-  }, [emitPlayfulReaction]);
+  }, [emitPlayfulReaction, markUserInteraction]);
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
@@ -913,6 +948,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         // Head pats are already handled via onPetHead (L1/L2 pipeline).
         return;
       }
+      markUserInteraction();
       if (zone === "bell") {
         emitPlayfulReaction(
           "listening",
@@ -933,14 +969,16 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         );
       }
     },
-    [emitPlayfulReaction],
+    [emitPlayfulReaction, markUserInteraction],
   );
 
   const handleRubHead = useCallback(() => {
+    markUserInteraction();
     emitPlayfulReaction("shy", "wiggle", "呼噜呼噜~ 铲屎官手法真好喵 ♥");
-  }, [emitPlayfulReaction]);
+  }, [emitPlayfulReaction, markUserInteraction]);
 
   const handleFeedFish = useCallback(() => {
+    markUserInteraction();
     setContextMenu(null);
     setFeedTriggerKey((k) => k + 1);
     const lines = [
@@ -950,13 +988,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     ];
     const line = lines[Math.floor(Math.random() * lines.length)] ?? lines[0];
     emitPlayfulReaction("happy", "bounce", line);
-  }, [emitPlayfulReaction]);
+  }, [emitPlayfulReaction, markUserInteraction]);
 
   const handleFilesDropped = useCallback(
     (fileNames: string[]) => {
       if (fileNames.length === 0) {
         return;
       }
+      markUserInteraction();
       const first = fileNames[0];
       const ext = first.split(".").pop()?.toLowerCase() ?? "";
       let reply = `哇，这是「${first}」吗？我帮你看着喵~`;
@@ -971,7 +1010,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }
       emitPlayfulReaction("thinking", "nod", reply);
     },
-    [emitPlayfulReaction],
+    [emitPlayfulReaction, markUserInteraction],
   );
 
   const handleOpenContextMenu = useCallback((pos: ContextMenuPosition) => {
@@ -1057,6 +1096,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleSendText = useCallback(
     (text: string) => {
+      markUserInteraction();
       void audioPlayerRef.current?.resume();
       if (client.isConnected()) {
         client.sendTextInput(text, "debug_panel");
@@ -1066,7 +1106,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         });
       }
     },
-    [client],
+    [client, markUserInteraction],
   );
 
   const triggerLocalBargeIn = useCallback(
@@ -1142,6 +1182,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       return;
     }
 
+    markUserInteraction();
     setVoiceError(null);
     // Immediate <10ms barge-in mute before starting a new uplink voice turn.
     triggerLocalBargeIn("user_barge_in");
@@ -1250,9 +1291,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         );
       }
     });
-  }, [client, triggerLocalBargeIn]);
+  }, [client, markUserInteraction, triggerLocalBargeIn]);
 
   const handleSimulateVoiceInput = useCallback(() => {
+    markUserInteraction();
     if (voiceCaptureActiveRef.current || uplinkStreamOpenRef.current) {
       handleStopVoiceCapture();
     }
@@ -1294,7 +1336,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       turn_id: null,
       reason: "speech_end",
     });
-  }, [client, handleStopVoiceCapture, triggerLocalBargeIn]);
+  }, [client, handleStopVoiceCapture, markUserInteraction, triggerLocalBargeIn]);
 
   const handleMenuToggleDebugPanel = useCallback(() => {
     setContextMenu(null);
@@ -1332,6 +1374,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const handleToggleSleep = useCallback(() => {
     setContextMenu(null);
     if (isSleepy) {
+      markUserInteraction();
       handleSendEvent("system_idle", "quick_dock", {
         enabled: false,
         idle_seconds: 0,
@@ -1342,7 +1385,87 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         idle_seconds: 900,
       });
     }
-  }, [handleSendEvent, isSleepy]);
+  }, [handleSendEvent, isSleepy, markUserInteraction]);
+
+  // 6a. Auto-decay transient emotions back to "idle" once streaming/voice/drag settles.
+  useEffect(() => {
+    const decayMs = getEmotionDecayMs(intentState.emotion);
+    if (
+      decayMs === null ||
+      intentState.isStreaming ||
+      isSpeaking ||
+      isRecording ||
+      isDraggingPet
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const current = intentStateRef.current;
+      if (current.isStreaming || current.emotion !== intentState.emotion) {
+        return;
+      }
+      const nextState: IntentTurnState = {
+        ...current,
+        emotion: "idle",
+      };
+      intentStateRef.current = nextState;
+      setIntentState(nextState);
+    }, decayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    intentState.emotion,
+    intentState.actionSeq,
+    intentState.isStreaming,
+    isSpeaking,
+    isRecording,
+    isDraggingPet,
+    interactionTick,
+  ]);
+
+  // 6b. Auto-nap: softly drift into "sleepy" after 3 minutes of zero interaction.
+  useEffect(() => {
+    if (
+      intentState.emotion !== "idle" ||
+      petState.dnd_mode ||
+      intentState.isStreaming ||
+      isSpeaking ||
+      isRecording ||
+      isDraggingPet ||
+      isQuickChatOpen
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const current = intentStateRef.current;
+      if (
+        current.isStreaming ||
+        current.emotion !== "idle" ||
+        petStateRef.current.dnd_mode
+      ) {
+        return;
+      }
+      const nextState: IntentTurnState = {
+        ...current,
+        emotion: "sleepy",
+      };
+      intentStateRef.current = nextState;
+      setIntentState(nextState);
+    }, AUTO_NAP_IDLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    intentState.emotion,
+    intentState.isStreaming,
+    petState.dnd_mode,
+    isSpeaking,
+    isRecording,
+    isDraggingPet,
+    isQuickChatOpen,
+    interactionTick,
+  ]);
 
   const handleMenuQuickChat = useCallback(() => {
     setContextMenu(null);

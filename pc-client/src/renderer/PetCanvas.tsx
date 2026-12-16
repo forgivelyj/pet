@@ -853,10 +853,13 @@ function drawPetFrame(
     connected: boolean;
     isStreaming: boolean;
     isDragging: boolean;
+    idleTiltRad: number;
+    prevSprite: HTMLImageElement | null;
+    spriteBlendAlpha: number;
     ripples: readonly PatRipple[];
     particles: readonly FloatingParticle[];
   },
-): void {
+): HTMLImageElement | null {
   ctx.clearRect(0, 0, width, height);
 
   const g = computePetGeometry(width, height);
@@ -896,7 +899,7 @@ function drawPetFrame(
     g.cx + body.offsetX * g.bodyW,
     g.cy + body.offsetY * g.bodyH + dragLiftY,
   );
-  ctx.rotate(body.rotationRad + dragSwayRad);
+  ctx.rotate(body.rotationRad + dragSwayRad + options.idleTiltRad);
   ctx.scale(body.scaleX * dragStretchX, body.scaleY * dragStretchY);
 
   const isBlinking =
@@ -923,10 +926,12 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. Illustrated chibi cow-cat transparent PNG sprite with subtle parallax
+    // 2s-b. Illustrated chibi cow-cat transparent PNG sprite with smooth cross-fade
     const spriteSize = g.unit * 0.90;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
+    const drawX = -spriteSize * 0.5 + parallaxX;
+    const drawY = -spriteSize * 0.49 + parallaxY;
 
     ctx.save();
     ctx.imageSmoothingEnabled = true;
@@ -934,13 +939,22 @@ function drawPetFrame(
     ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
-    ctx.drawImage(
-      sprite,
-      -spriteSize * 0.5 + parallaxX,
-      -spriteSize * 0.49 + parallaxY,
-      spriteSize,
-      spriteSize,
-    );
+
+    const blend = clamp(options.spriteBlendAlpha, 0, 1);
+    if (
+      options.prevSprite &&
+      options.prevSprite !== sprite &&
+      blend < 0.99
+    ) {
+      ctx.globalAlpha = 1 - blend;
+      ctx.drawImage(options.prevSprite, drawX, drawY, spriteSize, spriteSize);
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.globalAlpha = blend;
+      ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+    } else {
+      ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+    }
     ctx.restore();
 
     // 2s-c. Subtle streaming micro-equalizer below paws when speaking/streaming
@@ -999,7 +1013,7 @@ function drawPetFrame(
       ctx.fillText(pt.symbol, pt.x, pt.y);
       ctx.restore();
     }
-    return;
+    return sprite;
   }
 
   // Subtle ambient streaming aura around companion while speaking/streaming
@@ -1349,6 +1363,7 @@ function drawPetFrame(
     ctx.stroke();
     ctx.restore();
   }
+  return null;
 }
 
 /* --------------------------------------------------------------------------
@@ -1490,6 +1505,19 @@ export function PetCanvas({
     let lastTimeMs: number | null = null;
     let cancelled = false;
 
+    // Smooth sprite cross-fade state (eliminates harsh hard cuts on emotion switch)
+    let activeSprite: HTMLImageElement | null = null;
+    let prevSprite: HTMLImageElement | null = null;
+    let blendProgress = 1;
+
+    // Autonomous idle micro-behavior scheduler (look-around / head-tilt / playful micro-hop)
+    let nextMicroBehaviorSec = 10 + Math.random() * 8;
+    let microTimerSec = 0;
+    let activeMicroKind: "none" | "look_around" | "head_tilt" = "none";
+    let activeMicroAgeSec = 0;
+    let activeMicroDurationSec = 0;
+    let activeMicroDir = 1;
+
     const renderFrame = (nowMs: number) => {
       if (cancelled) {
         return;
@@ -1533,17 +1561,89 @@ export function PetCanvas({
           .filter((p) => p.ageSec < p.maxAgeSec);
       }
 
+      // Drive autonomous idle micro-behaviors when calm & unhovered
+      const opts = renderOptsRef.current;
+      const canRunIdleMicro =
+        controller.getCurrentFrame().emotion === "idle" &&
+        !opts.dndMode &&
+        !opts.isStreaming &&
+        !opts.isDragging &&
+        !hoverRef.current;
+
+      let idleTiltRad = 0;
+      if (canRunIdleMicro) {
+        if (activeMicroKind !== "none") {
+          activeMicroAgeSec += dtSec;
+          const p = clamp(activeMicroAgeSec / Math.max(activeMicroDurationSec, 0.1), 0, 1);
+          if (activeMicroKind === "head_tilt") {
+            idleTiltRad = Math.sin(p * Math.PI) * 0.085 * activeMicroDir;
+          } else if (activeMicroKind === "look_around") {
+            const lookX = Math.sin(p * Math.PI * 2) * 0.65 * activeMicroDir;
+            controller.setLookTarget(lookX, -0.15);
+          }
+          if (p >= 1) {
+            if (activeMicroKind === "look_around") {
+              controller.clearLookTarget();
+            }
+            activeMicroKind = "none";
+            activeMicroAgeSec = 0;
+          }
+        } else {
+          microTimerSec += dtSec;
+          if (microTimerSec >= nextMicroBehaviorSec) {
+            microTimerSec = 0;
+            nextMicroBehaviorSec = 12 + Math.random() * 14;
+            activeMicroDir = Math.random() < 0.5 ? -1 : 1;
+            const roll = Math.random();
+            if (roll < 0.38) {
+              activeMicroKind = "look_around";
+              activeMicroAgeSec = 0;
+              activeMicroDurationSec = 2.2;
+            } else if (roll < 0.72) {
+              activeMicroKind = "head_tilt";
+              activeMicroAgeSec = 0;
+              activeMicroDurationSec = 1.8;
+            } else {
+              controller.triggerAction(Math.random() < 0.5 ? "nod" : "wiggle");
+            }
+          }
+        }
+      } else {
+        if (activeMicroKind === "look_around") {
+          controller.clearLookTarget();
+        }
+        activeMicroKind = "none";
+        microTimerSec = 0;
+      }
+
       const frame = controller.step(dtSec);
 
+      // Advance sprite cross-fade progress (90ms smooth fade)
+      if (blendProgress < 1) {
+        blendProgress = clamp(blendProgress + dtSec / 0.09, 0, 1);
+        if (blendProgress >= 1) {
+          prevSprite = null;
+        }
+      }
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawPetFrame(ctx, logicalW, logicalH, frame, {
-        dndMode: renderOptsRef.current.dndMode,
-        connected: renderOptsRef.current.connected,
-        isStreaming: renderOptsRef.current.isStreaming,
-        isDragging: renderOptsRef.current.isDragging,
+      const renderedSprite = drawPetFrame(ctx, logicalW, logicalH, frame, {
+        dndMode: opts.dndMode,
+        connected: opts.connected,
+        isStreaming: opts.isStreaming,
+        isDragging: opts.isDragging,
+        idleTiltRad,
+        prevSprite,
+        spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,
       });
+
+      if (renderedSprite && renderedSprite !== activeSprite) {
+        prevSprite = activeSprite;
+        activeSprite = renderedSprite;
+        blendProgress = prevSprite ? 0 : 1;
+      }
 
       rafId = window.requestAnimationFrame(renderFrame);
     };
