@@ -332,9 +332,9 @@ async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         SETTINGS_WINDOW_LABEL,
         WebviewUrl::App("index.html?window=settings".into()),
     )
-    .title("AI 桌面宠物 · 设置与调试")
-    .inner_size(440.0, 660.0)
-    .min_inner_size(380.0, 520.0)
+    .title("AI 桌面宠物 · 设置")
+    .inner_size(520.0, 520.0)
+    .min_inner_size(460.0, 440.0)
     .resizable(true)
     .decorations(true)
     .transparent(false)

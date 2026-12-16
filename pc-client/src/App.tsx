@@ -27,6 +27,7 @@ import {
   type ReactElement,
 } from "react";
 import { DebugPanel } from "./debug/DebugPanel";
+import { SettingsWindow } from "./settings/SettingsWindow";
 import {
   PET_PLATFORM_EVENTS,
   tauriBridge,
@@ -320,45 +321,11 @@ function SettingsWindowRoot({ wsUrl }: { wsUrl?: string }): ReactElement {
   }, []);
 
   return (
-    <div
-      className="pet-settings-window"
-      style={{
-        minHeight: "100vh",
-        background: "#0f172a",
-        padding: "12px",
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "flex-start",
-        overflowY: "auto",
-      }}
-      data-testid="pet-settings-window"
-    >
-      <DebugPanel
-        isOpen={true}
-        onClose={handleClose}
-        connectionStatus="disconnected"
-        wsUrl={appSettings.wsUrl}
-        onReconnect={() => {
-          void tauriBridge.broadcastSettingsUpdated();
-        }}
-        petState={DEFAULT_PET_STATE}
-        activeL2TurnId={null}
-        logs={[]}
-        onClearLogs={() => {}}
-        onSendEvent={() => {}}
-        onSendText={() => {}}
-        onAbort={() => {}}
-        onStartVoiceCapture={() => {}}
-        onStopVoiceCapture={() => {}}
-        onSimulateVoiceInput={() => {}}
-        isRecording={false}
-        isSpeaking={false}
-        voiceError={null}
-        isLocalMode={true}
-        appSettings={appSettings}
-        onSaveAppSettings={handleSave}
-      />
-    </div>
+    <SettingsWindow
+      settings={appSettings}
+      onSave={handleSave}
+      onClose={handleClose}
+    />
   );
 }
 
