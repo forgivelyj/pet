@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AUTO_NAP_IDLE_MS, getEmotionDecayMs } from "../App";
+import { computeCrossFadeAlphas } from "../renderer/PetCanvas";
 import { COW_CAT_SPRITE_URLS } from "../renderer/petSprites";
 import type { Emotion } from "../types/protocol";
 
@@ -39,6 +40,19 @@ describe("Phase 1 idle state & blink sprites", () => {
     ];
     for (const emotion of emotions) {
       expect(COW_CAT_SPRITE_URLS[emotion]).toBeTruthy();
+    }
+  });
+
+  it("keeps combined Porter-Duff cross-fade opacity >= 0.92 across [0, 1]", () => {
+    expect(computeCrossFadeAlphas(0)).toEqual({ prevAlpha: 1, nextAlpha: 0 });
+    expect(computeCrossFadeAlphas(1)).toEqual({ prevAlpha: 0, nextAlpha: 1 });
+
+    for (let i = 0; i <= 20; i += 1) {
+      const b = i / 20;
+      const { prevAlpha, nextAlpha } = computeCrossFadeAlphas(b);
+      const combined = prevAlpha + nextAlpha * (1 - prevAlpha);
+      expect(combined).toBeGreaterThanOrEqual(0.92);
+      expect(combined).toBeLessThanOrEqual(1.0001);
     }
   });
 });

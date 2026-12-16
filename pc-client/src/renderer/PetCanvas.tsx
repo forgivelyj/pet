@@ -843,6 +843,23 @@ function drawDndBadge(ctx: CanvasRenderingContext2D, g: PetGeometry): void {
   ctx.restore();
 }
 
+/**
+ * Opacity-preserving Porter-Duff `source-over` cross-fade alphas.
+ * Linear `(1 - b, b)` drops combined body opacity to `0.75` at `b = 0.5`,
+ * causing visible transparency flicker on transparent desktop overlays.
+ * `(1 - b^2, sqrt(b))` keeps combined opaque alpha >= 0.93 across [0, 1].
+ */
+export function computeCrossFadeAlphas(blend: number): {
+  prevAlpha: number;
+  nextAlpha: number;
+} {
+  const b = clamp(blend, 0, 1);
+  return {
+    prevAlpha: clamp(1 - b * b * b, 0, 1),
+    nextAlpha: clamp(Math.sqrt(b), 0, 1),
+  };
+}
+
 function drawPetFrame(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -854,12 +871,13 @@ function drawPetFrame(
     isStreaming: boolean;
     isDragging: boolean;
     idleTiltRad: number;
+    sprite: HTMLImageElement | null;
     prevSprite: HTMLImageElement | null;
     spriteBlendAlpha: number;
     ripples: readonly PatRipple[];
     particles: readonly FloatingParticle[];
   },
-): HTMLImageElement | null {
+): void {
   ctx.clearRect(0, 0, width, height);
 
   const g = computePetGeometry(width, height);
@@ -902,13 +920,7 @@ function drawPetFrame(
   ctx.rotate(body.rotationRad + dragSwayRad + options.idleTiltRad);
   ctx.scale(body.scaleX * dragStretchX, body.scaleY * dragStretchY);
 
-  const isBlinking =
-    frame.leftEye.openness < 0.25 && frame.rightEye.openness < 0.25;
-  const effectiveEmotion: Emotion =
-    options.isDragging && frame.emotion !== "dizzy"
-      ? "surprised"
-      : frame.emotion;
-  const sprite = getCowCatSprite(effectiveEmotion, isBlinking);
+  const sprite = options.sprite;
 
   if (sprite) {
     // 2s-a. Soft ambient glow behind the illustrated cow cat while speaking/streaming
@@ -926,7 +938,7 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. Illustrated chibi cow-cat transparent PNG sprite with smooth cross-fade
+    // 2s-b. Illustrated chibi cow-cat transparent PNG sprite with opacity-preserving cross-fade
     const spriteSize = g.unit * 0.90;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
@@ -944,13 +956,14 @@ function drawPetFrame(
     if (
       options.prevSprite &&
       options.prevSprite !== sprite &&
-      blend < 0.99
+      blend < 0.995
     ) {
-      ctx.globalAlpha = 1 - blend;
+      const { prevAlpha, nextAlpha } = computeCrossFadeAlphas(blend);
+      ctx.globalAlpha = prevAlpha;
       ctx.drawImage(options.prevSprite, drawX, drawY, spriteSize, spriteSize);
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      ctx.globalAlpha = blend;
+      ctx.globalAlpha = nextAlpha;
       ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
     } else {
       ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
@@ -1013,7 +1026,7 @@ function drawPetFrame(
       ctx.fillText(pt.symbol, pt.x, pt.y);
       ctx.restore();
     }
-    return sprite;
+    return;
   }
 
   // Subtle ambient streaming aura around companion while speaking/streaming
@@ -1363,7 +1376,6 @@ function drawPetFrame(
     ctx.stroke();
     ctx.restore();
   }
-  return null;
 }
 
 /* --------------------------------------------------------------------------
@@ -1505,8 +1517,10 @@ export function PetCanvas({
     let lastTimeMs: number | null = null;
     let cancelled = false;
 
-    // Smooth sprite cross-fade state (eliminates harsh hard cuts on emotion switch)
+    // Smooth sprite cross-fade state (only for emotion-to-emotion transitions;
+    // pixel-aligned idle <-> blink swaps directly with zero alpha dip).
     let activeSprite: HTMLImageElement | null = null;
+    let activeEmotion: Emotion | null = null;
     let prevSprite: HTMLImageElement | null = null;
     let blendProgress = 1;
 
@@ -1618,32 +1632,53 @@ export function PetCanvas({
 
       const frame = controller.step(dtSec);
 
-      // Advance sprite cross-fade progress (90ms smooth fade)
+      // Resolve target sprite BEFORE drawing so transitions never flash on frame 0
+      const isBlinking =
+        frame.leftEye.openness < 0.25 && frame.rightEye.openness < 0.25;
+      const effectiveEmotion: Emotion =
+        opts.isDragging && frame.emotion !== "dizzy"
+          ? "surprised"
+          : frame.emotion;
+      const nextSprite = getCowCatSprite(effectiveEmotion, isBlinking);
+
+      if (nextSprite && nextSprite !== activeSprite) {
+        const isBlinkSwap =
+          activeEmotion === "idle" && effectiveEmotion === "idle";
+        if (isBlinkSwap || !activeSprite) {
+          prevSprite = null;
+          activeSprite = nextSprite;
+          blendProgress = 1;
+        } else {
+          prevSprite = activeSprite;
+          activeSprite = nextSprite;
+          blendProgress = 0;
+        }
+        activeEmotion = effectiveEmotion;
+      } else if (activeEmotion === null && nextSprite) {
+        activeEmotion = effectiveEmotion;
+      }
+
+      // Advance emotion-to-emotion cross-fade progress (110ms smooth fade)
       if (blendProgress < 1) {
-        blendProgress = clamp(blendProgress + dtSec / 0.09, 0, 1);
+        blendProgress = clamp(blendProgress + dtSec / 0.11, 0, 1);
         if (blendProgress >= 1) {
           prevSprite = null;
         }
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const renderedSprite = drawPetFrame(ctx, logicalW, logicalH, frame, {
+      drawPetFrame(ctx, logicalW, logicalH, frame, {
         dndMode: opts.dndMode,
         connected: opts.connected,
         isStreaming: opts.isStreaming,
         isDragging: opts.isDragging,
         idleTiltRad,
+        sprite: nextSprite,
         prevSprite,
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,
       });
-
-      if (renderedSprite && renderedSprite !== activeSprite) {
-        prevSprite = activeSprite;
-        activeSprite = renderedSprite;
-        blendProgress = prevSprite ? 0 : 1;
-      }
 
       rafId = window.requestAnimationFrame(renderFrame);
     };
