@@ -396,22 +396,22 @@ function drawEye(
       ctx.restore();
     }
 
-    // Upper & lower eyelid occlusion masks (obsidian visor color)
+    // Upper & lower eyelid occlusion masks (matched to cow-cat creamy-white fur)
     if (eye.upperLid > 0.01) {
       ctx.save();
       ctx.shadowBlur = 0;
       const lidH = h * clamp(eye.upperLid, 0, 1) + 2;
-      ctx.fillStyle = "#050914";
+      ctx.fillStyle = "#f8fafc";
       ctx.fillRect(-w * 0.58, -h * 0.54, w * 1.16, lidH);
 
-      // Soft glowing lid crease edge
+      // Soft eyelid crease line
       const lidEdgeY = -h * 0.54 + lidH;
       if (eye.upperLid < 0.95) {
         ctx.beginPath();
         ctx.moveTo(-w * 0.48, lidEdgeY);
         ctx.lineTo(w * 0.48, lidEdgeY);
-        ctx.strokeStyle = rgbToCss(eyeRgb, 0.55);
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = rgbToCss(eyeRgb, 0.72);
+        ctx.lineWidth = 1.6;
         ctx.lineCap = "round";
         ctx.stroke();
       }
@@ -422,7 +422,7 @@ function drawEye(
       ctx.save();
       ctx.shadowBlur = 0;
       const lidH = h * clamp(eye.lowerLid, 0, 1) + 2;
-      ctx.fillStyle = "#050914";
+      ctx.fillStyle = "#f8fafc";
       ctx.beginPath();
       ctx.ellipse(
         0,
@@ -503,56 +503,69 @@ function drawMouth(
   g: PetGeometry,
 ): void {
   const { mouthStyle, mouthAlpha } = frame.face;
-  if (mouthStyle === "none" || mouthAlpha <= 0.02) {
-    return;
-  }
-
-  const y = g.visorH * 0.245;
-  const mouthW = g.visorW * 0.13;
-  const color = rgbToCss(brightenRgb(frame.palette.eyeRgb, 0.35), mouthAlpha * 0.9);
+  const noseY = g.visorH * 0.14;
+  const mouthY = g.visorH * 0.23;
+  const mouthW = g.visorW * 0.15;
 
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
+  // Cute tiny pink inverted-triangle cat nose
+  const noseW = Math.max(4.4, g.unit * 0.028);
+  const noseH = Math.max(3.2, g.unit * 0.02);
+  ctx.beginPath();
+  ctx.moveTo(-noseW * 0.5, noseY - noseH * 0.35);
+  ctx.quadraticCurveTo(0, noseY - noseH * 0.55, noseW * 0.5, noseY - noseH * 0.35);
+  ctx.quadraticCurveTo(noseW * 0.18, noseY + noseH * 0.55, 0, noseY + noseH * 0.6);
+  ctx.quadraticCurveTo(-noseW * 0.18, noseY + noseH * 0.55, -noseW * 0.5, noseY - noseH * 0.35);
+  ctx.closePath();
+  ctx.fillStyle = "#fb7185";
+  ctx.fill();
+
+  // Expressive cat mouth (always shows subtle :3 in idle, adapts for emotions)
+  const inkColor = "rgba(30, 41, 59, 0.88)";
+  ctx.strokeStyle = inkColor;
+  ctx.fillStyle = "#fda4af";
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.lineWidth = Math.max(1.6, g.unit * 0.011);
+  ctx.lineWidth = Math.max(1.5, g.unit * 0.01);
 
-  switch (mouthStyle) {
-    case "smile": {
-      ctx.beginPath();
-      ctx.moveTo(-mouthW * 0.55, y - 1.2);
-      ctx.quadraticCurveTo(0, y + mouthW * 0.46, mouthW * 0.55, y - 1.2);
-      ctx.stroke();
-      break;
-    }
-    case "open_o": {
-      const rx = mouthW * 0.3;
-      const ry = mouthW * 0.36;
-      ctx.beginPath();
-      ctx.ellipse(0, y + 0.5, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = rgbToCss(frame.palette.eyeRgb, mouthAlpha * 0.28);
-      ctx.fill();
-      ctx.stroke();
-      break;
-    }
-    case "shy_w": {
-      const half = mouthW * 0.55;
-      ctx.beginPath();
-      ctx.moveTo(-half, y - 0.8);
-      ctx.quadraticCurveTo(-half * 0.5, y + mouthW * 0.36, 0, y - 0.5);
-      ctx.quadraticCurveTo(half * 0.5, y + mouthW * 0.36, half, y - 0.8);
-      ctx.stroke();
-      break;
-    }
-    case "sleep_soft": {
-      const pulse = 1 + frame.body.breathWave * 0.18;
-      ctx.beginPath();
-      ctx.ellipse(0, y + 1, mouthW * 0.22 * pulse, mouthW * 0.14 * pulse, 0, 0, Math.PI * 2);
-      ctx.fillStyle = rgbToCss(frame.palette.eyeRgb, mouthAlpha * 0.55);
-      ctx.fill();
-      break;
-    }
+  if (mouthStyle === "open_o" && mouthAlpha > 0.05) {
+    const rx = mouthW * 0.28;
+    const ry = mouthW * 0.34;
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1.5, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (mouthStyle === "sleep_soft" && mouthAlpha > 0.05) {
+    const pulse = 1 + frame.body.breathWave * 0.18;
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 1, mouthW * 0.2 * pulse, mouthW * 0.13 * pulse, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(251, 113, 133, 0.65)";
+    ctx.fill();
+  } else {
+    // Classic cat ":3" / "w" mouth (slightly wider/happier when smiling or shy)
+    const half = mouthW * (mouthStyle === "smile" ? 0.62 : 0.52);
+    const dip = mouthW * (mouthStyle === "smile" ? 0.42 : 0.28);
+    ctx.beginPath();
+    ctx.moveTo(0, noseY + noseH * 0.55);
+    ctx.lineTo(0, mouthY - 1.2);
+    ctx.moveTo(-half, mouthY - 0.6);
+    ctx.quadraticCurveTo(-half * 0.5, mouthY + dip, 0, mouthY - 1.0);
+    ctx.quadraticCurveTo(half * 0.5, mouthY + dip, half, mouthY - 0.6);
+    ctx.stroke();
+  }
+
+  // Delicate curved cat whiskers on both cheeks
+  ctx.strokeStyle = "rgba(51, 65, 85, 0.45)";
+  ctx.lineWidth = Math.max(1.0, g.unit * 0.0065);
+  for (const side of [-1, 1] as const) {
+    const wx0 = side * g.visorW * 0.36;
+    const wx1 = side * g.visorW * 0.56;
+    ctx.beginPath();
+    ctx.moveTo(wx0, noseY + 1);
+    ctx.quadraticCurveTo(side * g.visorW * 0.46, noseY - 1, wx1, noseY - 3.2);
+    ctx.moveTo(wx0, noseY + 5.5);
+    ctx.quadraticCurveTo(side * g.visorW * 0.46, noseY + 5.5, wx1, noseY + 6.8);
+    ctx.stroke();
   }
 
   ctx.restore();
@@ -843,168 +856,265 @@ function drawPetFrame(
     ctx.restore();
   }
 
-  // 2a. Compact floating lower collar / cushion pad
+  // 2a. Wagging cow-cat tail behind body
   ctx.save();
-  const collarGrad = ctx.createLinearGradient(
-    0,
-    g.collarY - g.collarH * 0.5,
-    0,
-    g.collarY + g.collarH * 0.5,
-  );
-  collarGrad.addColorStop(0, "#1e293b");
-  collarGrad.addColorStop(1, "#0b1220");
-  traceRoundedRect(
-    ctx,
-    -g.collarW * 0.5,
-    g.collarY - g.collarH * 0.5,
-    g.collarW,
-    g.collarH,
-    g.collarH * 0.5,
-  );
-  ctx.fillStyle = collarGrad;
-  ctx.fill();
-  ctx.strokeStyle = "rgba(226, 232, 240, 0.2)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.restore();
-
-  // 2b. Top companion antenna / crest
-  ctx.save();
-  const stemBaseY = -g.bodyH * 0.48;
-  const orbY = -g.bodyH * 0.5 - g.antennaStemH;
-  const stemSwayX = Math.sin(frame.timeSec * 2.4) * 1.4 - body.headYawRad * 4.5;
-
+  const tailSpeed =
+    frame.emotion === "happy" || frame.emotion === "shy" || options.isStreaming
+      ? 6.4
+      : frame.emotion === "sleepy"
+        ? 1.1
+        : 2.8;
+  const tailAmp =
+    frame.emotion === "happy" || options.isStreaming ? 0.38 : 0.22;
+  const tailWag = Math.sin(frame.timeSec * tailSpeed) * tailAmp;
+  const tailBaseX = g.bodyW * 0.34;
+  const tailBaseY = g.bodyH * 0.44;
+  const tailTipX = tailBaseX + g.bodyW * (0.28 + tailWag * 0.28);
+  const tailTipY = tailBaseY - g.bodyH * (0.34 + Math.abs(tailWag) * 0.12);
   ctx.beginPath();
-  ctx.moveTo(0, stemBaseY);
-  ctx.quadraticCurveTo(stemSwayX * 0.5, (stemBaseY + orbY) * 0.5, stemSwayX, orbY);
-  ctx.strokeStyle = "#334155";
-  ctx.lineWidth = Math.max(2.4, g.unit * 0.015);
+  ctx.moveTo(tailBaseX, tailBaseY);
+  ctx.bezierCurveTo(
+    tailBaseX + g.bodyW * 0.26,
+    tailBaseY + g.bodyH * 0.08,
+    tailTipX + g.bodyW * 0.08,
+    tailTipY + g.bodyH * 0.22,
+    tailTipX,
+    tailTipY,
+  );
+  ctx.strokeStyle = "#181d29";
+  ctx.lineWidth = Math.max(7, g.unit * 0.052);
   ctx.lineCap = "round";
   ctx.stroke();
 
-  const orbRgb: RgbTuple = options.connected ? palette.eyeRgb : [148, 163, 184];
-  const orbGlow: RgbTuple = options.connected ? palette.glowRgb : [248, 113, 113];
-  const orbPulse = options.isStreaming
-    ? 1 + 0.16 * Math.sin(frame.timeSec * 8.0)
-    : 1;
+  // Cute white cow-cat tail tip highlight
   ctx.beginPath();
-  ctx.arc(stemSwayX, orbY, g.antennaOrbR * orbPulse, 0, Math.PI * 2);
-  ctx.fillStyle = rgbToCss(orbRgb, options.connected ? 0.96 : 0.72);
-  ctx.shadowColor = rgbToCss(orbGlow, options.connected ? 0.85 : 0.55);
-  ctx.shadowBlur = options.connected ? 10 : 6;
+  ctx.arc(tailTipX, tailTipY, Math.max(3.2, g.unit * 0.023), 0, Math.PI * 2);
+  ctx.fillStyle = "#f8fafc";
   ctx.fill();
-
-  // Tiny disconnected dot accent on orb when offline
-  if (!options.connected) {
-    ctx.shadowBlur = 0;
-    ctx.beginPath();
-    ctx.arc(stemSwayX, orbY, g.antennaOrbR * 0.42, 0, Math.PI * 2);
-    ctx.fillStyle = "#f87171";
-    ctx.fill();
-  }
   ctx.restore();
 
-  // 2c. Side ear-nubs / acoustic pods
-  for (const side of [-1, 1] as const) {
-    ctx.save();
-    const ex = side * g.earOffsetX - g.earW * 0.5;
-    const ey = -g.earH * 0.5;
-    traceRoundedRect(ctx, ex, ey, g.earW, g.earH, g.earW * 0.48);
-    ctx.fillStyle = "#182234";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(226, 232, 240, 0.22)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Luminous side indicator strip
-    const stripAlpha = options.isStreaming
-      ? 0.85
-      : frame.emotion === "listening"
-        ? 0.95
-        : 0.42;
-    const stripX = side > 0 ? ex + g.earW * 0.55 : ex + g.earW * 0.25;
-    ctx.beginPath();
-    ctx.moveTo(stripX, ey + g.earH * 0.28);
-    ctx.lineTo(stripX, ey + g.earH * 0.72);
-    ctx.strokeStyle = rgbToCss(palette.eyeRgb, stripAlpha);
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = "round";
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 2d. Main rounded companion head shell
+  // 2b. Compact plump cat torso + front paws + collar bell
   ctx.save();
-  const shellGrad = ctx.createLinearGradient(0, -g.bodyH * 0.5, 0, g.bodyH * 0.5);
-  shellGrad.addColorStop(0, "#2b3b54");
-  shellGrad.addColorStop(0.45, "#172133");
-  shellGrad.addColorStop(1, "#0d1424");
+  const torsoW = g.bodyW * 0.68;
+  const torsoH = g.bodyH * 0.46;
+  const torsoY = g.bodyH * 0.48;
 
-  traceRoundedRect(ctx, -g.bodyW * 0.5, -g.bodyH * 0.5, g.bodyW, g.bodyH, g.bodyR);
-  ctx.fillStyle = shellGrad;
-  ctx.shadowColor = "rgba(2, 6, 23, 0.42)";
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetY = 4;
+  ctx.beginPath();
+  ctx.ellipse(0, torsoY, torsoW * 0.5, torsoH * 0.52, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "#f8fafc";
+  ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
   ctx.fill();
-
-  // Crisp outer rim stroke for contrast on both light and dark wallpapers
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
 
-  // Subtle top glossy highlight rim
-  ctx.beginPath();
-  ctx.moveTo(-g.bodyW * 0.26, -g.bodyH * 0.44);
-  ctx.quadraticCurveTo(0, -g.bodyH * 0.48, g.bodyW * 0.26, -g.bodyH * 0.44);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
-  ctx.lineWidth = 1.6;
-  ctx.lineCap = "round";
-  ctx.stroke();
-  ctx.restore();
-
-  // 2e. Inner OLED visor screen with subtle pseudo-3D pitch/yaw parallax
-  const visorShiftX = body.headYawRad * g.bodyW * 0.085;
-  const visorShiftY = body.headPitchRad * g.bodyH * 0.085;
-
+  // Clip torso to draw cow-cat side black patch
   ctx.save();
-  ctx.translate(visorShiftX, visorShiftY);
-
-  traceRoundedRect(ctx, -g.visorW * 0.5, -g.visorH * 0.5, g.visorW, g.visorH, g.visorR);
-  ctx.fillStyle = "#050914";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.2)";
-  ctx.lineWidth = 1.1;
-  ctx.stroke();
-
-  // Clip face details to visor interior
-  ctx.save();
-  traceRoundedRect(ctx, -g.visorW * 0.5, -g.visorH * 0.5, g.visorW, g.visorH, g.visorR);
   ctx.clip();
-
-  // Subtle visor glass reflection band
   ctx.beginPath();
   ctx.ellipse(
-    -g.visorW * 0.22,
-    -g.visorH * 0.44,
-    g.visorW * 0.38,
-    g.visorH * 0.2,
-    -0.16,
+    -torsoW * 0.34,
+    torsoY - torsoH * 0.05,
+    torsoW * 0.32,
+    torsoH * 0.46,
+    -0.25,
     0,
     Math.PI * 2,
   );
-  ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+  ctx.fillStyle = "#181d29";
   ctx.fill();
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.ellipse(0, torsoY, torsoW * 0.5, torsoH * 0.52, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Two cute little white front paws resting in front
+  for (const side of [-1, 1] as const) {
+    const px = side * torsoW * 0.23;
+    const py = torsoY + torsoH * 0.34;
+    ctx.beginPath();
+    ctx.ellipse(px, py, torsoW * 0.145, torsoH * 0.19, side * 0.15, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  }
+
+  // Cute collar ribbon + glowing status bell
+  const collarY = g.bodyH * 0.41;
+  ctx.beginPath();
+  ctx.moveTo(-torsoW * 0.32, collarY - 1);
+  ctx.quadraticCurveTo(0, collarY + 5.5, torsoW * 0.32, collarY - 1);
+  ctx.strokeStyle = "#ef4444";
+  ctx.lineWidth = Math.max(3.4, g.unit * 0.022);
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  const bellR = Math.max(4.0, g.unit * 0.027);
+  const bellPulse = options.isStreaming
+    ? 1 + 0.16 * Math.sin(frame.timeSec * 8.0)
+    : 1;
+  ctx.beginPath();
+  ctx.arc(0, collarY + 5.5, bellR * bellPulse, 0, Math.PI * 2);
+  ctx.fillStyle = options.connected ? "#fbbf24" : "#94a3b8";
+  ctx.shadowColor = options.connected
+    ? rgbToCss(palette.glowRgb, 0.7)
+    : "rgba(248, 113, 113, 0.6)";
+  ctx.shadowBlur = options.connected ? 8 : 5;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = options.connected ? "#b45309" : "#ef4444";
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.restore();
+
+  // 2c. Pointed cow-cat ears (with subtle twitch & soft pink inner triangles)
+  const earTwitch =
+    frame.emotion === "listening" || frame.emotion === "surprised"
+      ? Math.sin(frame.timeSec * 9.0) * 0.06
+      : frame.emotion === "sleepy"
+        ? -0.14
+        : Math.sin(frame.timeSec * 1.9) * 0.02;
+
+  for (const side of [-1, 1] as const) {
+    ctx.save();
+    const earBaseX = side * g.bodyW * 0.28;
+    const earBaseY = -g.bodyH * 0.34;
+    ctx.translate(earBaseX, earBaseY);
+    ctx.rotate(side * (0.24 - earTwitch));
+
+    const ew = g.bodyW * 0.28;
+    const eh = g.bodyH * 0.42;
+
+    // Outer ear triangle with soft rounded tip
+    ctx.beginPath();
+    ctx.moveTo(-ew * 0.55, eh * 0.28);
+    ctx.quadraticCurveTo(-ew * 0.28, -eh * 0.65, 0, -eh * 0.72);
+    ctx.quadraticCurveTo(ew * 0.28, -eh * 0.65, ew * 0.55, eh * 0.28);
+    ctx.closePath();
+    ctx.fillStyle = "#181d29"; // Cow-cat black ears
+    ctx.fill();
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Soft pink inner ear
+    ctx.beginPath();
+    ctx.moveTo(-ew * 0.28, eh * 0.16);
+    ctx.quadraticCurveTo(0, -eh * 0.44, 0, -eh * 0.44);
+    ctx.quadraticCurveTo(ew * 0.14, -eh * 0.2, ew * 0.28, eh * 0.16);
+    ctx.closePath();
+    ctx.fillStyle = "#f9a8d4";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 2d. Main plump cow-cat head with signature black-and-white tuxedo patches
+  ctx.save();
+  const headRx = g.bodyW * 0.52;
+  const headRy = g.bodyH * 0.48;
+  const headGrad = ctx.createRadialGradient(
+    -headRx * 0.15,
+    -headRy * 0.25,
+    headRx * 0.1,
+    0,
+    0,
+    headRx * 1.15,
+  );
+  headGrad.addColorStop(0, "#ffffff");
+  headGrad.addColorStop(0.72, "#f8fafc");
+  headGrad.addColorStop(1, "#e2e8f0");
+
+  ctx.beginPath();
+  ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
+  ctx.fillStyle = headGrad;
+  ctx.shadowColor = "rgba(15, 23, 42, 0.34)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Clip to head ellipse to paint classic cow-cat black spots
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Left forehead asymmetrical cow-cat black cap ("偏分刘海")
+  ctx.beginPath();
+  ctx.ellipse(
+    -headRx * 0.48,
+    -headRy * 0.56,
+    headRx * 0.68,
+    headRy * 0.62,
+    -0.28,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fillStyle = "#181d29";
+  ctx.fill();
+
+  // Smaller right-top cow-cat ear-side patch
+  ctx.beginPath();
+  ctx.ellipse(
+    headRx * 0.58,
+    -headRy * 0.62,
+    headRx * 0.44,
+    headRy * 0.42,
+    0.32,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fillStyle = "#181d29";
+  ctx.fill();
+
+  // Playful little cow spot on the lower-right cheek edge
+  ctx.beginPath();
+  ctx.ellipse(
+    headRx * 0.78,
+    headRy * 0.34,
+    headRx * 0.22,
+    headRy * 0.26,
+    0.4,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fillStyle = "#181d29";
+  ctx.fill();
+  ctx.restore(); // end cow-cat spot clip
+
+  // Crisp outer outline so the white cat head pops on light AND dark wallpapers
+  ctx.beginPath();
+  ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+  ctx.restore();
+
+  // 2e. Expressive cat face details with subtle pitch/yaw parallax
+  const faceShiftX = body.headYawRad * g.bodyW * 0.085;
+  const faceShiftY = body.headPitchRad * g.bodyH * 0.085;
+
+  ctx.save();
+  ctx.translate(faceShiftX, faceShiftY);
 
   // Cheek blush & shy stripes
   drawBlush(ctx, frame, g);
 
-  // Expressive minimalist vector eyes
-  const eyeOffsetX = g.visorW * 0.225 * frame.face.eyeSpacing;
-  const eyeCenterY = -g.visorH * 0.035;
-  const baseEyeW = g.visorW * 0.215;
-  const baseEyeH = g.visorH * 0.43;
+  // Expressive cat eyes (high-contrast obsidian pupils on creamy-white face)
+  const eyeOffsetX = g.visorW * 0.235 * frame.face.eyeSpacing;
+  const eyeCenterY = -g.visorH * 0.05;
+  const baseEyeW = g.visorW * 0.205;
+  const baseEyeH = g.visorH * 0.4;
+  const catEyeRgb: RgbTuple =
+    frame.emotion === "dizzy" ? [217, 119, 6] : [24, 32, 48];
+  const catEyeGlow: RgbTuple = palette.glowRgb;
 
   drawEye(
     ctx,
@@ -1013,9 +1123,9 @@ function drawPetFrame(
     eyeCenterY,
     baseEyeW,
     baseEyeH,
-    palette.eyeRgb,
-    palette.glowRgb,
-    frame.face.eyeGlowIntensity,
+    catEyeRgb,
+    catEyeGlow,
+    frame.face.eyeGlowIntensity * 0.35,
   );
   drawEye(
     ctx,
@@ -1024,33 +1134,32 @@ function drawPetFrame(
     eyeCenterY,
     baseEyeW,
     baseEyeH,
-    palette.eyeRgb,
-    palette.glowRgb,
-    frame.face.eyeGlowIntensity,
+    catEyeRgb,
+    catEyeGlow,
+    frame.face.eyeGlowIntensity * 0.35,
   );
 
-  // Minimalist vector mouth
+  // Pink cat nose, :3 cat mouth & whiskers
   drawMouth(ctx, frame, g);
 
-  // Subtle streaming micro-equalizer along lower visor edge
+  // Subtle streaming micro-equalizer under chin when speaking/streaming
   if (options.isStreaming) {
     ctx.save();
     const barCount = 5;
     const spacing = 4.6;
-    const baseY = g.visorH * 0.41;
+    const baseY = g.visorH * 0.44;
     for (let i = 0; i < barCount; i += 1) {
       const idx = i - (barCount - 1) / 2;
       const amp = 0.35 + 0.65 * Math.abs(Math.sin(frame.timeSec * 8.5 + i * 0.95));
       const barH = 2.0 + amp * 3.8;
-      ctx.fillStyle = rgbToCss(palette.eyeRgb, 0.55 + amp * 0.3);
+      ctx.fillStyle = rgbToCss(palette.eyeRgb, 0.72 + amp * 0.25);
       traceRoundedRect(ctx, idx * spacing - 1, baseY - barH * 0.5, 2, barH, 1);
       ctx.fill();
     }
     ctx.restore();
   }
 
-  ctx.restore(); // end visor clip
-  ctx.restore(); // end visor shift
+  ctx.restore(); // end face shift
 
   // 2f. Floating emotion micro-effects (listening waves, thinking dots, Zzz, dizzy stars, sparks)
   drawEmotionEffects(ctx, frame, g);
