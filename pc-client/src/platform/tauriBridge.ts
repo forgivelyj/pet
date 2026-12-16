@@ -423,6 +423,30 @@ export async function ttsOpenAiSynthesize(params: {
   });
 }
 
+export interface MoveWindowResult {
+  moved: boolean;
+  x: number;
+  y: number;
+  hit_left_edge: boolean;
+  hit_right_edge: boolean;
+}
+
+/** Moves the floating pet window smoothly by (dx, dy) logical pixels without stealing focus. */
+export async function moveWindowBy(
+  dx: number,
+  dy = 0,
+): Promise<MoveWindowResult | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    return await invoke<MoveWindowResult>("move_window_by", { dx, dy });
+  } catch {
+    return null;
+  }
+}
+
 /** Toggles whether the floating pet window can accept OS focus (true only while typing in quick chat). */
 export async function setWindowFocusable(focusable: boolean): Promise<void> {
   if (!isTauriRuntime()) {
@@ -443,6 +467,7 @@ export const tauriBridge = {
   updateHitRects,
   startWindowDrag,
   snapWindowToEdge,
+  moveWindowBy,
   setWindowFocusable,
   setAlwaysOnTop,
   openSettingsWindow,

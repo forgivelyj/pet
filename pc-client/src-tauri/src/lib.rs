@@ -224,6 +224,47 @@ pub fn compute_edge_snap_position(
     }
 }
 
+/// Pure clamped desktop-roaming step in physical screen coordinates.
+/// Returns `(next_x, next_y, hit_left_edge, hit_right_edge)`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_clamped_roam_step(
+    win_x: i32,
+    win_y: i32,
+    dx_px: i32,
+    dy_px: i32,
+    win_w: i32,
+    win_h: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+    margin: i32,
+) -> (i32, i32, bool, bool) {
+    let min_x = mon_x + margin;
+    let max_x = (mon_x + mon_w - win_w - margin).max(min_x);
+    let min_y = mon_y + margin;
+    let max_y = (mon_y + mon_h - win_h - margin).max(min_y);
+
+    let raw_x = win_x + dx_px;
+    let raw_y = win_y + dy_px;
+
+    let hit_left_edge = raw_x <= min_x;
+    let hit_right_edge = raw_x >= max_x;
+
+    let next_x = raw_x.clamp(min_x, max_x);
+    let next_y = raw_y.clamp(min_y, max_y);
+    (next_x, next_y, hit_left_edge, hit_right_edge)
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct MoveWindowResult {
+    moved: bool,
+    x: i32,
+    y: i32,
+    hit_left_edge: bool,
+    hit_right_edge: bool,
+}
+
 #[derive(Clone, Serialize)]
 struct ClickThroughLockPayload {
     locked: bool,
@@ -305,6 +346,89 @@ fn snap_window_to_edge(window: Window) -> Result<bool, String> {
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Move the floating pet window smoothly by `(dx, dy)` logical pixels without stealing focus.
+/// Automatically clamps inside the current monitor bounds and yields if the user is dragging.
+#[tauri::command]
+fn move_window_by(
+    window: Window,
+    interaction_state: State<'_, OverlayInteractionState>,
+    dx: f64,
+    dy: f64,
+) -> Result<MoveWindowResult, String> {
+    if interaction_state.is_drag_active() {
+        return Ok(MoveWindowResult {
+            moved: false,
+            x: 0,
+            y: 0,
+            hit_left_edge: false,
+            hit_right_edge: false,
+        });
+    }
+
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return Ok(MoveWindowResult {
+            moved: false,
+            x: 0,
+            y: 0,
+            hit_left_edge: false,
+            hit_right_edge: false,
+        });
+    };
+    let Ok(pos) = window.outer_position() else {
+        return Ok(MoveWindowResult {
+            moved: false,
+            x: 0,
+            y: 0,
+            hit_left_edge: false,
+            hit_right_edge: false,
+        });
+    };
+    let Ok(size) = window.outer_size() else {
+        return Ok(MoveWindowResult {
+            moved: false,
+            x: 0,
+            y: 0,
+            hit_left_edge: false,
+            hit_right_edge: false,
+        });
+    };
+
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let dx_px = (dx * scale).round() as i32;
+    let dy_px = (dy * scale).round() as i32;
+    let margin = (EDGE_SNAP_MARGIN_PX as f64 * scale).round() as i32;
+
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+
+    let (nx, ny, hit_left_edge, hit_right_edge) = compute_clamped_roam_step(
+        pos.x,
+        pos.y,
+        dx_px,
+        dy_px,
+        size.width as i32,
+        size.height as i32,
+        mon_pos.x,
+        mon_pos.y,
+        mon_size.width as i32,
+        mon_size.height as i32,
+        margin,
+    );
+
+    let moved = nx != pos.x || ny != pos.y;
+    if moved {
+        let _ = window.set_position(PhysicalPosition::new(nx, ny));
+    }
+
+    Ok(MoveWindowResult {
+        moved,
+        x: nx,
+        y: ny,
+        hit_left_edge,
+        hit_right_edge,
+    })
 }
 
 /// Toggle whether the floating pet window can take OS keyboard focus.
@@ -752,6 +876,7 @@ pub fn run() {
             update_hit_rects,
             start_window_drag,
             snap_window_to_edge,
+            move_window_by,
             set_window_focusable,
             set_always_on_top,
             open_settings_window,
@@ -770,8 +895,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        compute_edge_snap_position, normalize_chat_completions_url, ClickThroughLockState, HitRect,
-        OverlayInteractionState, ShakeDetector,
+        compute_clamped_roam_step, compute_edge_snap_position, normalize_chat_completions_url,
+        ClickThroughLockState, HitRect, OverlayInteractionState, ShakeDetector,
     };
 
     #[test]
@@ -846,6 +971,25 @@ mod tests {
         assert_eq!(
             compute_edge_snap_position(700, 400, 280, 310, 0, 0, 1920, 1080, 36, 8),
             None
+        );
+    }
+
+    #[test]
+    fn roam_step_clamps_within_monitor_and_reports_edges() {
+        // Normal middle-of-screen movement
+        assert_eq!(
+            compute_clamped_roam_step(500, 600, 12, 0, 340, 400, 0, 0, 1920, 1080, 8),
+            (512, 600, false, false)
+        );
+        // Hitting left edge clamps to margin and flags hit_left_edge
+        assert_eq!(
+            compute_clamped_roam_step(10, 600, -12, 0, 340, 400, 0, 0, 1920, 1080, 8),
+            (8, 600, true, false)
+        );
+        // Hitting right edge clamps to mon_w - win_w - margin and flags hit_right_edge
+        assert_eq!(
+            compute_clamped_roam_step(1570, 600, 12, 0, 340, 400, 0, 0, 1920, 1080, 8),
+            (1572, 600, false, true)
         );
     }
 

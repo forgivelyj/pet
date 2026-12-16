@@ -43,6 +43,12 @@ import {
   PetCanvas,
   type PetBodyZone,
 } from "./renderer/PetCanvas";
+import {
+  bounceRoamEdge,
+  createInitialRoamState,
+  stepRoamState,
+  type RoamState,
+} from "./renderer/roaming";
 import { QuickActionDock } from "./renderer/QuickActionDock";
 import { SpeechBubble } from "./renderer/SpeechBubble";
 import {
@@ -1467,6 +1473,130 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     interactionTick,
   ]);
 
+  // 6c. Phase 2 autonomous desktop roaming (strolls smoothly across screen when calm)
+  const roamingEnabled = appSettings.roamingEnabled !== false;
+  const roamStateRef = useRef<RoamState>(createInitialRoamState(8));
+  const roamAccumDxRef = useRef(0);
+  const roamMovingInFlightRef = useRef(false);
+  const [roamUi, setRoamUi] = useState<{
+    isWalking: boolean;
+    facing: -1 | 1;
+    walkPhaseRad: number;
+    previewOffsetX: number;
+  }>({
+    isWalking: false,
+    facing: 1,
+    walkPhaseRad: 0,
+    previewOffsetX: 0,
+  });
+
+  const canRoamNow =
+    roamingEnabled &&
+    intentState.emotion === "idle" &&
+    !petState.dnd_mode &&
+    !intentState.isStreaming &&
+    !isSpeaking &&
+    !isRecording &&
+    !isDraggingPet &&
+    !isHoveringCharacter &&
+    !isHoveringDock &&
+    !isQuickChatOpen &&
+    !isDebugPanelOpen &&
+    contextMenu === null;
+  const canRoamRef = useRef(canRoamNow);
+  canRoamRef.current = canRoamNow;
+
+  useEffect(() => {
+    let lastMs = Date.now();
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const dtSec = Math.min(0.1, Math.max(0.01, (now - lastMs) / 1000));
+      lastMs = now;
+
+      const { state: next, deltaX } = stepRoamState(
+        roamStateRef.current,
+        dtSec,
+        canRoamRef.current,
+      );
+      roamStateRef.current = next;
+
+      if (next.mode === "walking" && Math.abs(deltaX) > 0) {
+        if (tauriBridge.isTauriRuntime()) {
+          roamAccumDxRef.current += deltaX;
+          const stepPx = Math.trunc(roamAccumDxRef.current);
+          if (Math.abs(stepPx) >= 1 && !roamMovingInFlightRef.current) {
+            roamAccumDxRef.current -= stepPx;
+            roamMovingInFlightRef.current = true;
+            void tauriBridge
+              .moveWindowBy(stepPx, 0)
+              .then((res) => {
+                if (res && (res.hit_left_edge || res.hit_right_edge)) {
+                  roamStateRef.current = bounceRoamEdge(
+                    roamStateRef.current,
+                    res.hit_left_edge,
+                    res.hit_right_edge,
+                  );
+                }
+              })
+              .finally(() => {
+                roamMovingInFlightRef.current = false;
+              });
+          }
+          setRoamUi((prev) => ({
+            ...prev,
+            isWalking: true,
+            facing: roamStateRef.current.facing,
+            walkPhaseRad: next.walkPhaseRad,
+          }));
+        } else {
+          // Pure browser preview: patrol smoothly within [-96, +96] px
+          setRoamUi((prev) => {
+            const rawX = prev.previewOffsetX + deltaX;
+            const hitLeft = rawX <= -96;
+            const hitRight = rawX >= 96;
+            if (hitLeft || hitRight) {
+              roamStateRef.current = bounceRoamEdge(
+                roamStateRef.current,
+                hitLeft,
+                hitRight,
+              );
+            }
+            return {
+              isWalking: true,
+              facing: roamStateRef.current.facing,
+              walkPhaseRad: next.walkPhaseRad,
+              previewOffsetX: Math.max(-96, Math.min(96, rawX)),
+            };
+          });
+        }
+      } else {
+        roamAccumDxRef.current = 0;
+        setRoamUi((prev) =>
+          prev.isWalking || prev.walkPhaseRad !== 0
+            ? {
+                ...prev,
+                isWalking: false,
+                facing: next.facing,
+                walkPhaseRad: 0,
+              }
+            : prev,
+        );
+      }
+    }, 33);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleMenuToggleRoaming = useCallback(() => {
+    setContextMenu(null);
+    handleSaveAppSettings({
+      ...appSettings,
+      roamingEnabled: !roamingEnabled,
+    });
+  }, [appSettings, handleSaveAppSettings, roamingEnabled]);
+
   const handleMenuQuickChat = useCallback(() => {
     setContextMenu(null);
     setIsDebugPanelOpen(false);
@@ -1730,7 +1860,15 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       )}
 
       {/* Transparent Floating Pet Stage */}
-      <main className="pet-stage" data-testid="pet-stage">
+      <main
+        className="pet-stage"
+        data-testid="pet-stage"
+        style={
+          !tauriBridge.isTauriRuntime() && roamUi.previewOffsetX !== 0
+            ? { transform: `translateX(${roamUi.previewOffsetX.toFixed(1)}px)` }
+            : undefined
+        }
+      >
         <SpeechBubble
           text={intentState.bubbleText}
           emotion={intentState.emotion}
@@ -1755,6 +1893,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             connected={connectionStatus === "connected" || isLocalMode}
             isStreaming={intentState.isStreaming}
             isDragging={isDraggingPet}
+            isWalking={roamUi.isWalking}
+            facingDir={roamUi.facing}
+            walkPhaseRad={roamUi.walkPhaseRad}
             feedTriggerKey={feedTriggerKey}
             width={canvasWidth}
             height={canvasHeight}
@@ -1920,6 +2061,21 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             <span>切换置顶</span>
             <span className="context-menu__shortcut">
               {alwaysOnTop ? "开" : "关"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              roamingEnabled ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-roaming"
+            onClick={handleMenuToggleRoaming}
+          >
+            <span>桌面自由漫步</span>
+            <span className="context-menu__shortcut">
+              {roamingEnabled ? "开" : "关"}
             </span>
           </button>
 

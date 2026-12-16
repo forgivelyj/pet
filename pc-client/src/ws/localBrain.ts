@@ -160,6 +160,8 @@ export interface PetAppSettings {
   llmApiKey: string;
   llmModel: string;
   voice?: PetVoiceSettings;
+  /** Whether the pet autonomously strolls across the desktop when calm and idle. */
+  roamingEnabled?: boolean;
 }
 
 export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
@@ -168,6 +170,7 @@ export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
   llmApiKey: "",
   llmModel: "gpt-4o-mini",
   voice: { ...DEFAULT_VOICE_SETTINGS },
+  roamingEnabled: true,
 };
 
 const SETTINGS_STORAGE_KEY = "ai_desktop_pet_settings_v1";
@@ -265,6 +268,10 @@ export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
           ? parsed.llmModel.trim()
           : base.llmModel,
       voice: resolveVoiceSettings(parsed.voice),
+      roamingEnabled:
+        typeof parsed.roamingEnabled === "boolean"
+          ? parsed.roamingEnabled
+          : true,
     };
   } catch {
     return base;

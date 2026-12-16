@@ -32,7 +32,12 @@ import {
   type PetRenderFrame,
   type RgbTuple,
 } from "./animations";
-import { getCowCatSprite, preloadCowCatSprites } from "./petSprites";
+import {
+  TAIL_PIVOT_NORM,
+  getCowCatSprite,
+  getCowCatTailSprite,
+  preloadCowCatSprites,
+} from "./petSprites";
 
 export const DEFAULT_PET_CANVAS_WIDTH = 220;
 export const DEFAULT_PET_CANVAS_HEIGHT = 200;
@@ -60,6 +65,12 @@ export interface PetCanvasProps {
   isStreaming?: boolean;
   /** True while the user is actively dragging/lifting the pet window. */
   isDragging?: boolean;
+  /** True while the pet is autonomously strolling across the desktop (Phase 2). */
+  isWalking?: boolean;
+  /** Horizontal facing direction (`1` = default right, `-1` = mirrored left). */
+  facingDir?: -1 | 1;
+  /** Continuous walk gait phase in radians (Phase 2 + Phase 3). */
+  walkPhaseRad?: number;
   /** Monotonic counter incremented when user feeds the pet a fish treat. */
   feedTriggerKey?: number;
   /** Logical CSS width in pixels (defaults to 220). */
@@ -229,6 +240,7 @@ export function hitTestPetCharacter(
   height: number,
   frame: PetRenderFrame,
   dndMode = false,
+  facingDir: -1 | 1 = 1,
 ): PetHitTestResult {
   const g = computePetGeometry(width, height);
   const { body } = frame;
@@ -314,7 +326,7 @@ export function hitTestPetCharacter(
       ly <= g.unit * 0.16
     ) {
       zone = "bell";
-    } else if (lx >= g.unit * 0.17 && ly >= g.unit * 0.05) {
+    } else if (lx * facingDir >= g.unit * 0.17 && ly >= g.unit * 0.05) {
       zone = "tail";
     } else if (ly >= g.unit * 0.12) {
       zone = "belly";
@@ -860,6 +872,32 @@ export function computeCrossFadeAlphas(blend: number): {
   };
 }
 
+/**
+ * Pure emotion- and gait-driven tail sway angle in radians (Phase 3).
+ * Rotates the isolated `tail.png` smoothly around `TAIL_PIVOT_NORM`.
+ */
+export function computeTailWagAngleRad(
+  emotion: Emotion,
+  timeSec: number,
+  isWalking: boolean,
+  walkPhaseRad: number,
+  isStreaming: boolean,
+): number {
+  if (isWalking) {
+    return Math.sin(walkPhaseRad * 1.15) * 0.28;
+  }
+  if (emotion === "happy" || emotion === "shy" || isStreaming) {
+    return Math.sin(timeSec * 5.2) * 0.26;
+  }
+  if (emotion === "surprised" || emotion === "dizzy") {
+    return Math.sin(timeSec * 9.5) * 0.14;
+  }
+  if (emotion === "sleepy") {
+    return -0.12 + Math.sin(timeSec * 0.9) * 0.06;
+  }
+  return Math.sin(timeSec * 1.7) * 0.17;
+}
+
 function drawPetFrame(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -870,9 +908,13 @@ function drawPetFrame(
     connected: boolean;
     isStreaming: boolean;
     isDragging: boolean;
+    isWalking: boolean;
+    facingDir: -1 | 1;
+    walkPhaseRad: number;
     idleTiltRad: number;
-    sprite: HTMLImageElement | null;
-    prevSprite: HTMLImageElement | null;
+    sprite: CanvasImageSource | null;
+    prevSprite: CanvasImageSource | null;
+    tailSprite: HTMLImageElement | null;
     spriteBlendAlpha: number;
     ripples: readonly PatRipple[];
     particles: readonly FloatingParticle[];
@@ -883,8 +925,24 @@ function drawPetFrame(
   const g = computePetGeometry(width, height);
   const { body, palette } = frame;
 
+  // Walking gait kinematics (Phase 2 + Phase 3)
+  const walkStep = options.isWalking ? Math.abs(Math.sin(options.walkPhaseRad)) : 0;
+  const walkBobY = options.isWalking ? -walkStep * 5.2 : 0;
+  const walkRollRad = options.isWalking
+    ? Math.sin(options.walkPhaseRad) * 0.068
+    : 0;
+  const walkSquashX = options.isWalking
+    ? 1 + Math.cos(options.walkPhaseRad * 2) * 0.024
+    : 1;
+  const walkSquashY = options.isWalking
+    ? 1 - Math.cos(options.walkPhaseRad * 2) * 0.024
+    : 1;
+
   // 1. Soft transparent ambient shadow underneath the companion
-  const lift = Math.max(0, -body.offsetY) + (options.isDragging ? 0.16 : 0);
+  const lift =
+    Math.max(0, -body.offsetY) +
+    (options.isDragging ? 0.16 : 0) +
+    (options.isWalking ? walkStep * 0.06 : 0);
   const shadowScale = clamp(1 - lift * 1.45, 0.45, 1.18) * body.scaleX;
   const shadowAlpha = clamp(0.24 - lift * 0.42, 0.05, 0.28);
   const shadowX = g.cx + body.offsetX * g.bodyW * 0.72;
@@ -915,10 +973,13 @@ function drawPetFrame(
   ctx.save();
   ctx.translate(
     g.cx + body.offsetX * g.bodyW,
-    g.cy + body.offsetY * g.bodyH + dragLiftY,
+    g.cy + body.offsetY * g.bodyH + dragLiftY + walkBobY,
   );
-  ctx.rotate(body.rotationRad + dragSwayRad + options.idleTiltRad);
-  ctx.scale(body.scaleX * dragStretchX, body.scaleY * dragStretchY);
+  ctx.rotate(body.rotationRad + dragSwayRad + options.idleTiltRad + walkRollRad);
+  ctx.scale(
+    body.scaleX * dragStretchX * walkSquashX,
+    body.scaleY * dragStretchY * walkSquashY,
+  );
 
   const sprite = options.sprite;
 
@@ -938,20 +999,49 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. Illustrated chibi cow-cat transparent PNG sprite with opacity-preserving cross-fade
+    // 2s-b. 2D Layered chibi cow-cat (animated tail behind body + expression sprite + bell glint)
     const spriteSize = g.unit * 0.90;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
-    const drawX = -spriteSize * 0.5 + parallaxX;
+    const drawX = -spriteSize * 0.5 + parallaxX * options.facingDir;
     const drawY = -spriteSize * 0.49 + parallaxY;
 
     ctx.save();
+    // Mirror horizontally when walking left (keeps Zzz/badges/particles un-mirrored outside this block)
+    if (options.facingDir < 0) {
+      ctx.scale(-1, 1);
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
 
+    // Layer 1: Independent animated tail pivoted at the hip root behind the body
+    if (options.tailSprite) {
+      const tailAngle = computeTailWagAngleRad(
+        frame.emotion,
+        frame.timeSec,
+        options.isWalking,
+        options.walkPhaseRad,
+        options.isStreaming,
+      );
+      const pivotX = drawX + spriteSize * TAIL_PIVOT_NORM.x;
+      const pivotY = drawY + spriteSize * TAIL_PIVOT_NORM.y;
+      ctx.save();
+      ctx.translate(pivotX, pivotY);
+      ctx.rotate(tailAngle);
+      ctx.drawImage(
+        options.tailSprite,
+        drawX - pivotX,
+        drawY - pivotY,
+        spriteSize,
+        spriteSize,
+      );
+      ctx.restore();
+    }
+
+    // Layer 2: Tail-free body & expression sprite (opacity-preserving cross-fade on emotion change)
     const blend = clamp(options.spriteBlendAlpha, 0, 1);
     if (
       options.prevSprite &&
@@ -967,6 +1057,20 @@ function drawPetFrame(
       ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
     } else {
       ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+    }
+
+    // Layer 3: Subtle specular glint on the golden collar bell during movement/joy
+    const bellSparkle =
+      options.isWalking || frame.emotion === "happy" || frame.emotion === "listening"
+        ? 0.45 + 0.55 * Math.sin(frame.timeSec * 7.5)
+        : Math.max(0, Math.sin(frame.timeSec * 1.4) - 0.85) * 4.5;
+    if (bellSparkle > 0.08) {
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      const bellX = drawX + spriteSize * 0.5;
+      const bellY = drawY + spriteSize * 0.625;
+      ctx.fillStyle = `rgba(255, 251, 235, ${clamp(bellSparkle * 0.85, 0, 0.9).toFixed(3)})`;
+      drawFourPointStar(ctx, bellX + 1.5, bellY - 1.5, 4.2 * bellSparkle, 1.3 * bellSparkle);
     }
     ctx.restore();
 
@@ -1390,6 +1494,9 @@ export function PetCanvas({
   connected = true,
   isStreaming = false,
   isDragging = false,
+  isWalking = false,
+  facingDir = 1,
+  walkPhaseRad = 0,
   feedTriggerKey = 0,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
@@ -1409,8 +1516,24 @@ export function PetCanvas({
   const lastFeedKeyRef = useRef<number>(feedTriggerKey);
 
   // Mutable refs read inside 60fps rAF loop without restarting the loop
-  const renderOptsRef = useRef({ dndMode, connected, isStreaming, isDragging });
-  renderOptsRef.current = { dndMode, connected, isStreaming, isDragging };
+  const renderOptsRef = useRef({
+    dndMode,
+    connected,
+    isStreaming,
+    isDragging,
+    isWalking,
+    facingDir,
+    walkPhaseRad,
+  });
+  renderOptsRef.current = {
+    dndMode,
+    connected,
+    isStreaming,
+    isDragging,
+    isWalking,
+    facingDir,
+    walkPhaseRad,
+  };
 
   const sizeRef = useRef({ width, height });
   sizeRef.current = { width, height };
@@ -1519,10 +1642,11 @@ export function PetCanvas({
 
     // Smooth sprite cross-fade state (only for emotion-to-emotion transitions;
     // pixel-aligned idle <-> blink swaps directly with zero alpha dip).
-    let activeSprite: HTMLImageElement | null = null;
+    let activeSprite: CanvasImageSource | null = null;
     let activeEmotion: Emotion | null = null;
-    let prevSprite: HTMLImageElement | null = null;
+    let prevSprite: CanvasImageSource | null = null;
     let blendProgress = 1;
+    let walkPuffTimerSec = 0;
 
     // Autonomous idle micro-behavior scheduler (look-around / head-tilt / playful micro-hop)
     let nextMicroBehaviorSec = 10 + Math.random() * 8;
@@ -1575,13 +1699,41 @@ export function PetCanvas({
           .filter((p) => p.ageSec < p.maxAgeSec);
       }
 
-      // Drive autonomous idle micro-behaviors when calm & unhovered
       const opts = renderOptsRef.current;
+
+      // Spawn soft trailing paw-step puffs while autonomously strolling
+      if (opts.isWalking) {
+        walkPuffTimerSec += dtSec;
+        if (walkPuffTimerSec >= 0.44) {
+          walkPuffTimerSec = 0;
+          const trailX = logicalW * 0.5 - opts.facingDir * 16;
+          const trailY = logicalH * 0.86;
+          particlesRef.current = [
+            ...particlesRef.current.slice(-14),
+            {
+              x: trailX,
+              y: trailY,
+              vx: -opts.facingDir * 14,
+              vy: -12,
+              symbol: "•",
+              color: "rgba(148, 163, 184, 0.72)",
+              size: 11,
+              ageSec: 0,
+              maxAgeSec: 0.55,
+            },
+          ];
+        }
+      } else {
+        walkPuffTimerSec = 0;
+      }
+
+      // Drive autonomous idle micro-behaviors when calm, stationary & unhovered
       const canRunIdleMicro =
         controller.getCurrentFrame().emotion === "idle" &&
         !opts.dndMode &&
         !opts.isStreaming &&
         !opts.isDragging &&
+        !opts.isWalking &&
         !hoverRef.current;
 
       let idleTiltRad = 0;
@@ -1672,9 +1824,13 @@ export function PetCanvas({
         connected: opts.connected,
         isStreaming: opts.isStreaming,
         isDragging: opts.isDragging,
+        isWalking: opts.isWalking,
+        facingDir: opts.facingDir,
+        walkPhaseRad: opts.walkPhaseRad,
         idleTiltRad,
         sprite: nextSprite,
         prevSprite,
+        tailSprite: getCowCatTailSprite(),
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,
@@ -1772,7 +1928,7 @@ export function PetCanvas({
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode);
+      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
 
       updateHoverState(hit.overCharacter);
 
@@ -1845,7 +2001,7 @@ export function PetCanvas({
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode);
+      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
 
       updateHoverState(hit.overCharacter);
       if (!hit.overCharacter) {
@@ -1876,7 +2032,7 @@ export function PetCanvas({
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode);
+      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
       updateHoverState(hit.overCharacter);
 
       const zone = active.zone ?? hit.zone;
@@ -1938,7 +2094,7 @@ export function PetCanvas({
       }
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode);
+      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
       if (hit.zone) {
         emitPatRipple(x, y);
         emitZoneReactionParticles(hit.zone, x, y, false);
@@ -1991,6 +2147,8 @@ export function PetCanvas({
         data-action={action}
         data-dnd={dndMode ? "true" : "false"}
         data-connected={connected ? "true" : "false"}
+        data-walking={isWalking ? "true" : "false"}
+        data-facing={facingDir < 0 ? "left" : "right"}
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}

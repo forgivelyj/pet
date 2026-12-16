@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { AUTO_NAP_IDLE_MS, getEmotionDecayMs } from "../App";
-import { computeCrossFadeAlphas } from "../renderer/PetCanvas";
-import { COW_CAT_SPRITE_URLS } from "../renderer/petSprites";
+import {
+  computeCrossFadeAlphas,
+  computeTailWagAngleRad,
+} from "../renderer/PetCanvas";
+import {
+  COW_CAT_SPRITE_URLS,
+  COW_CAT_TAIL_URL,
+  TAIL_CUT_POLYGON_NORM,
+  TAIL_PIVOT_NORM,
+} from "../renderer/petSprites";
+import {
+  bounceRoamEdge,
+  createInitialRoamState,
+  stepRoamState,
+} from "../renderer/roaming";
 import type { Emotion } from "../types/protocol";
 
 describe("Phase 1 idle state & blink sprites", () => {
@@ -54,5 +67,52 @@ describe("Phase 1 idle state & blink sprites", () => {
       expect(combined).toBeGreaterThanOrEqual(0.92);
       expect(combined).toBeLessThanOrEqual(1.0001);
     }
+  });
+});
+
+describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
+  it("transitions smoothly from resting to walking, bounces on edges, and pauses on interaction", () => {
+    let state = createInitialRoamState(1.0);
+    expect(state.mode).toBe("resting");
+
+    // Advance past rest timer with deterministic rng choosing facing = -1
+    const seq = [0.2, 0.5];
+    let idx = 0;
+    const rng = () => seq[idx++ % seq.length] ?? 0.5;
+
+    let totalDx = 0;
+    for (let i = 0; i < 12; i += 1) {
+      const step = stepRoamState(state, 0.1, true, rng);
+      state = step.state;
+      totalDx += step.deltaX;
+    }
+    expect(state.mode).toBe("walking");
+    expect(state.facing).toBe(-1);
+    expect(totalDx).toBeLessThan(0);
+
+    // Hit left edge -> smoothly flips facing to +1
+    state = bounceRoamEdge(state, true, false);
+    expect(state.facing).toBe(1);
+
+    // Interaction interrupts roaming immediately with zero movement
+    const paused = stepRoamState(state, 0.1, false, rng);
+    expect(paused.state.mode).toBe("resting");
+    expect(paused.deltaX).toBe(0);
+    expect(paused.state.remainingSec).toBeGreaterThanOrEqual(6);
+  });
+
+  it("registers isolated tail layer and computes bounded emotion/walk tail wag angles", () => {
+    expect(COW_CAT_TAIL_URL).toBeTruthy();
+    expect(TAIL_PIVOT_NORM.x).toBeGreaterThan(0.5);
+    expect(TAIL_PIVOT_NORM.y).toBeGreaterThan(0.5);
+    expect(TAIL_CUT_POLYGON_NORM.length).toBeGreaterThanOrEqual(6);
+
+    const walkAngle = computeTailWagAngleRad("idle", 1.2, true, Math.PI / 2.3, false);
+    const happyAngle = computeTailWagAngleRad("happy", 0.3, false, 0, false);
+    const sleepyAngle = computeTailWagAngleRad("sleepy", 0.5, false, 0, false);
+
+    expect(Math.abs(walkAngle)).toBeLessThanOrEqual(0.3);
+    expect(Math.abs(happyAngle)).toBeLessThanOrEqual(0.3);
+    expect(Math.abs(sleepyAngle)).toBeLessThanOrEqual(0.25);
   });
 });

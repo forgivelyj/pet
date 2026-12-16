@@ -1,9 +1,15 @@
 /**
- * Illustrated Chibi Kawaii Cow-Cat (奶牛猫) transparent PNG sprite registry.
+ * Illustrated Chibi Kawaii Cow-Cat (奶牛猫) 2D Layered Sprite Registry
  *
  * All 8 emotions + dedicated pixel-aligned `blink` frame share identical
- * union-cropped transparent RGBA framing (384x384) so switching expressions
- * or blinking never shifts the ears or body silhouette.
+ * union-cropped transparent RGBA framing (384x384).
+ *
+ * Phase 3 layered decomposition:
+ * - `tail.png` holds the isolated cow-cat tail with an extended behind-hip root
+ *   so rotating ±20° around `TAIL_PIVOT_NORM` never exposes a seam or gap.
+ * - Each loaded emotion sprite is masked once into an offscreen 384x384 canvas
+ *   removing the static tail (`TAIL_CUT_POLYGON_NORM`), so the live animated
+ *   tail layer renders smoothly behind all 9 expressions.
  */
 
 import type { Emotion } from "../types/protocol";
@@ -17,6 +23,7 @@ import sleepyUrl from "../assets/pet/sleepy.png";
 import dizzyUrl from "../assets/pet/dizzy.png";
 import surprisedUrl from "../assets/pet/surprised.png";
 import shyUrl from "../assets/pet/shy.png";
+import tailUrl from "../assets/pet/tail.png";
 
 export type PetSpriteKey = Emotion | "blink";
 
@@ -32,10 +39,32 @@ export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
   shy: shyUrl,
 };
 
+export const COW_CAT_TAIL_URL: string = tailUrl;
+
+/** Normalized pivot point of the tail root inside the 384x384 sprite canvas. */
+export const TAIL_PIVOT_NORM = {
+  x: 266 / 384,
+  y: 326 / 384,
+} as const;
+
+/** Normalized polygon masking out the static tail from the 384x384 emotion sprites. */
+export const TAIL_CUT_POLYGON_NORM: ReadonlyArray<readonly [number, number]> = [
+  [281 / 384, 198 / 384],
+  [350 / 384, 198 / 384],
+  [350 / 384, 358 / 384],
+  [264 / 384, 350 / 384],
+  [270 / 384, 336 / 384],
+  [275 / 384, 322 / 384],
+  [278 / 384, 308 / 384],
+  [281 / 384, 295 / 384],
+];
+
 const spriteCache: Partial<Record<PetSpriteKey, HTMLImageElement>> = {};
+const bodyNoTailCache: Partial<Record<PetSpriteKey, HTMLCanvasElement>> = {};
+let tailSprite: HTMLImageElement | null = null;
 let preloaded = false;
 
-/** Preload all cow-cat PNG sprites in browser/WebView environments. */
+/** Preload all cow-cat PNG sprites (including layered tail) in browser/WebView environments. */
 export function preloadCowCatSprites(): void {
   if (preloaded || typeof Image === "undefined") {
     return;
@@ -48,34 +77,90 @@ export function preloadCowCatSprites(): void {
     img.src = COW_CAT_SPRITE_URLS[key];
     spriteCache[key] = img;
   });
+
+  const tail = new Image();
+  tail.decoding = "async";
+  tail.src = COW_CAT_TAIL_URL;
+  tailSprite = tail;
 }
 
-function isSpriteReady(img: HTMLImageElement | undefined): img is HTMLImageElement {
+function isSpriteReady(img: HTMLImageElement | undefined | null): img is HTMLImageElement {
   return Boolean(img && img.complete && img.naturalWidth > 0);
 }
 
+function getOrBuildBodyWithoutTail(
+  key: PetSpriteKey,
+  img: HTMLImageElement,
+): HTMLCanvasElement | HTMLImageElement {
+  const cached = bodyNoTailCache[key];
+  if (cached) {
+    return cached;
+  }
+  if (typeof document === "undefined") {
+    return img;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    const w = img.naturalWidth || 384;
+    const h = img.naturalHeight || 384;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return img;
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.beginPath();
+    TAIL_CUT_POLYGON_NORM.forEach(([nx, ny], idx) => {
+      const px = nx * w;
+      const py = ny * h;
+      if (idx === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+    bodyNoTailCache[key] = canvas;
+    return canvas;
+  } catch {
+    return img;
+  }
+}
+
+/** Returns the loaded isolated tail PNG sprite for animated behind-body rendering. */
+export function getCowCatTailSprite(): HTMLImageElement | null {
+  preloadCowCatSprites();
+  return isSpriteReady(tailSprite) ? tailSprite : null;
+}
+
 /**
- * Returns the loaded transparent PNG sprite for the given emotion.
+ * Returns the loaded transparent PNG sprite (or tail-masked body canvas when the
+ * animated tail layer is ready) for the given emotion.
  * When `emotion === "idle"` and `isBlinking` is true, substitutes the dedicated
  * ear-aligned `blink.png` frame (0px ear shift vs `idle.png`) for crisp blinking.
  */
 export function getCowCatSprite(
   emotion: Emotion,
   isBlinking = false,
-): HTMLImageElement | null {
+): CanvasImageSource | null {
   preloadCowCatSprites();
 
   const targetKey: PetSpriteKey =
     emotion === "idle" && isBlinking ? "blink" : emotion;
+  const useLayeredTail = isSpriteReady(tailSprite);
 
   const primary = spriteCache[targetKey];
   if (isSpriteReady(primary)) {
-    return primary;
+    return useLayeredTail ? getOrBuildBodyWithoutTail(targetKey, primary) : primary;
   }
 
   const fallback = spriteCache.idle;
   if (isSpriteReady(fallback)) {
-    return fallback;
+    return useLayeredTail ? getOrBuildBodyWithoutTail("idle", fallback) : fallback;
   }
 
   return null;

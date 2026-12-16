@@ -96,6 +96,9 @@ export function SettingsWindow({
   const [voice, setVoice] = useState<PetVoiceSettings>(() =>
     resolveVoiceSettings(settings.voice),
   );
+  const [roamingEnabled, setRoamingEnabled] = useState(
+    settings.roamingEnabled !== false,
+  );
   const [showApiKey, setShowApiKey] = useState(false);
 
   const [systemVoices, setSystemVoices] = useState<SystemVoiceOption[]>(() =>
@@ -138,8 +141,9 @@ export function SettingsWindow({
       llmApiKey: llmApiKey.trim(),
       llmModel: llmModel.trim() || "gpt-4o-mini",
       voice: resolveVoiceSettings(voice),
+      roamingEnabled,
     }),
-    [llmApiKey, llmBaseUrl, llmModel, voice, wsUrl],
+    [llmApiKey, llmBaseUrl, llmModel, roamingEnabled, voice, wsUrl],
   );
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -583,6 +587,23 @@ export function SettingsWindow({
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="settings-card">
+              <div className="settings-card__header">
+                <span className="settings-card__title">自主漫步与行为</span>
+                <label className="settings-switch">
+                  <input
+                    type="checkbox"
+                    checked={roamingEnabled}
+                    onChange={(e) => setRoamingEnabled(e.target.checked)}
+                  />
+                  <span>{roamingEnabled ? "已开启自由漫步" : "已暂停漫步"}</span>
+                </label>
+              </div>
+              <p className="settings-note">
+                开启后，猫咪在安静待机时会每隔十余秒自主在桌面上左右散步、摇尾巴、遇到屏幕边缘自动转身；鼠标靠近、拖动、对话或免打扰时会自动停下。
+              </p>
             </div>
 
             <div className="settings-card">
