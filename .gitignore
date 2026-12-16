@@ -23,6 +23,9 @@ pc-client/dist/
 pc-client/src-tauri/target/
 pc-client/src-tauri/gen/schemas/
 
+# ESP32 / PlatformIO
+.pio/
+
 # OS / Logs
 .DS_Store
 *.log

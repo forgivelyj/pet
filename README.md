@@ -5,7 +5,7 @@
 ## 产品形态与演进路线
 
 1. **纯桌面应用版（当前可用）**：`pet-core` + `pc-client`（Tauri v2 透明置顶悬浮窗 / 浏览器预览模式），专注低打扰桌面陪伴、触摸/对话即时反馈、流式语音与 Barge-in 打断、异步长期记忆、全屏免打扰与空闲休眠。
-2. **ESP32-S3 实体桌面机器人版（内核已就绪，下一步硬件固件）**：`pet-core` 已内置 `esp32_desk` 终端画像、20ms/60ms Opus 编解码与按硬件能力（屏幕/舵机自由度）过滤的 MCP 工具注册表，前端矢量眼参数模型（`pc-client/src/renderer/animations.ts`）可直接复用至 ESP32 小屏与 2-DOF 舵机。
+2. **ESP32-S3 实体桌面机器人版（[`esp32-client/`](esp32-client/README.md) 固件工程已就绪）**：基于 PlatformIO + Arduino-ESP32，内置抽象屏幕层（ST7789 彩屏 / SSD1306 OLED）、1:1 移植的矢量眼引擎、2-DOF 舵机 Cubic Easing、TTP223 触摸摸头与 INMP441/MAX98357A 16kHz PCM 双向语音，附带完整 BOM 与接线指南。
 3. **远期独立车载形态（可选预留，不依赖车机接口）**：后端已预留 `vehicle_esp32` 驾驶模式精简语音策略，默认在桌面端控制面板中折叠隐藏，未来仅需独立 IMU / USB 供电即可扩展。
 
 ---
@@ -16,8 +16,9 @@
 pet/
 ├── pet-core/               # Python FastAPI 统一后端内核（网关 / 状态机 / L1 反射 / L2 流式推理 / 语音 / SQLite 记忆 / MCP）
 ├── pc-client/              # Tauri v2 + React + Vite + Canvas 纯桌面客户端
-│   ├── src/                # 前端渲染、WebSocket/PCM 音频、桌宠控制面板
-│   └── src-tauri/          # Rust 宿主（透明置顶、鼠标穿透、托盘、全屏/空闲环境感知）
+│   ├── src/                # 前端渲染、WebSocket/PCM 音频、桌宠控制面板与本地独立模式
+│   └── src-tauri/          # Rust 宿主（透明置顶、原生 LLM HTTP、托盘、全屏/空闲环境感知）
+├── esp32-client/           # ESP32-S3 实体桌面机器人固件（PlatformIO + C++17 核心库 + BOM/接线指南）
 ├── docs/design/            # 架构设计（architecture.md / protocol.md / roadmap.md）
 └── req/doc/req.md          # 产品需求文档
 ```
