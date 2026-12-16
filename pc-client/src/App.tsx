@@ -304,7 +304,75 @@ export function shouldFlushOnAudioEnd(
   return true;
 }
 
-export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
+function SettingsWindowRoot({ wsUrl }: { wsUrl?: string }): ReactElement {
+  const [appSettings, setAppSettings] = useState<PetAppSettings>(() =>
+    loadPetAppSettings(wsUrl),
+  );
+
+  const handleSave = useCallback((next: PetAppSettings) => {
+    setAppSettings(next);
+    savePetAppSettings(next);
+    void tauriBridge.broadcastSettingsUpdated();
+  }, []);
+
+  const handleClose = useCallback(() => {
+    void tauriBridge.closeSettingsWindow();
+  }, []);
+
+  return (
+    <div
+      className="pet-settings-window"
+      style={{
+        minHeight: "100vh",
+        background: "#0f172a",
+        padding: "12px",
+        display: "flex",
+        justifyContent: "center",
+        alignItems: "flex-start",
+        overflowY: "auto",
+      }}
+      data-testid="pet-settings-window"
+    >
+      <DebugPanel
+        isOpen={true}
+        onClose={handleClose}
+        connectionStatus="disconnected"
+        wsUrl={appSettings.wsUrl}
+        onReconnect={() => {
+          void tauriBridge.broadcastSettingsUpdated();
+        }}
+        petState={DEFAULT_PET_STATE}
+        activeL2TurnId={null}
+        logs={[]}
+        onClearLogs={() => {}}
+        onSendEvent={() => {}}
+        onSendText={() => {}}
+        onAbort={() => {}}
+        onStartVoiceCapture={() => {}}
+        onStopVoiceCapture={() => {}}
+        onSimulateVoiceInput={() => {}}
+        isRecording={false}
+        isSpeaking={false}
+        voiceError={null}
+        isLocalMode={true}
+        appSettings={appSettings}
+        onSaveAppSettings={handleSave}
+      />
+    </div>
+  );
+}
+
+export function App(props: AppProps): ReactElement {
+  const isSettingsWindow =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("window") === "settings";
+  if (isSettingsWindow) {
+    return <SettingsWindowRoot wsUrl={props.wsUrl} />;
+  }
+  return <MainPetApp {...props} />;
+}
+
+function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [appSettings, setAppSettings] = useState<PetAppSettings>(() =>
     loadPetAppSettings(wsUrl),
   );
@@ -1501,51 +1569,6 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     : tauriBridge.isTauriRuntime()
       ? 172
       : DEFAULT_PET_CANVAS_HEIGHT;
-
-  // Independent Settings & Debug Window view (opened via `index.html?window=settings`)
-  if (isSettingsWindow) {
-    return (
-      <div
-        className="pet-settings-window"
-        style={{
-          minHeight: "100vh",
-          background: "#0f172a",
-          padding: "12px",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "flex-start",
-          overflowY: "auto",
-        }}
-        data-testid="pet-settings-window"
-      >
-        <DebugPanel
-          isOpen={true}
-          onClose={() => {
-            void tauriBridge.closeSettingsWindow();
-          }}
-          connectionStatus={connectionStatus}
-          wsUrl={client.url}
-          onReconnect={handleReconnect}
-          petState={displayPetState}
-          activeL2TurnId={intentState.activeL2TurnId}
-          logs={logs}
-          onClearLogs={handleClearLogs}
-          onSendEvent={handleSendEvent}
-          onSendText={handleSendText}
-          onAbort={handleAbort}
-          onStartVoiceCapture={handleStartVoiceCapture}
-          onStopVoiceCapture={handleStopVoiceCapture}
-          onSimulateVoiceInput={handleSimulateVoiceInput}
-          isRecording={isRecording}
-          isSpeaking={isSpeaking}
-          voiceError={voiceError}
-          isLocalMode={isLocalMode}
-          appSettings={appSettings}
-          onSaveAppSettings={handleSaveAppSettings}
-        />
-      </div>
-    );
-  }
 
   return (
     <div

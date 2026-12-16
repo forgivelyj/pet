@@ -315,8 +315,11 @@ fn set_always_on_top(window: Window, always_on_top: bool) -> Result<(), String> 
 }
 
 /// Open or focus the independent Settings & Debug window so the main pet overlay stays compact.
+///
+/// MUST be `async fn`: on Windows, calling `WebviewWindowBuilder::build()` inside a synchronous
+/// `#[tauri::command]` blocks the WebView2 UI thread and causes a permanent deadlock.
 #[tauri::command]
-fn open_settings_window(app: AppHandle) -> Result<(), String> {
+async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
         let _ = existing.show();
         let _ = existing.unminimize();
@@ -346,7 +349,7 @@ fn open_settings_window(app: AppHandle) -> Result<(), String> {
 
 /// Close the independent Settings window if open.
 #[tauri::command]
-fn close_settings_window(app: AppHandle) -> Result<(), String> {
+async fn close_settings_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
         let _ = win.close();
     }
@@ -553,7 +556,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 toggle_main_window_visibility(app);
             }
             MENU_OPEN_SETTINGS => {
-                let _ = open_settings_window(app.clone());
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = open_settings_window(handle).await;
+                });
             }
             MENU_RESET_POSITION => {
                 reset_main_window_position(app);
