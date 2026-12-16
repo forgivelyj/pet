@@ -26,7 +26,7 @@ const MENU_QUIT: &str = "quit";
 const EDGE_SNAP_THRESHOLD_PX: i32 = 36;
 const EDGE_SNAP_MARGIN_PX: i32 = 8;
 const HIT_RECT_PADDING_PX: f64 = 6.0;
-const WINDOW_PERCH_SNAP_DIST_LOGICAL: f64 = 72.0;
+const WINDOW_PERCH_SNAP_DIST_LOGICAL: f64 = 90.0;
 
 /// Event emitted to the frontend whenever click-through lock is toggled from the system tray.
 pub const EVENT_CLICK_THROUGH_LOCK_CHANGED: &str = "pet://click_through_lock_changed";
@@ -154,6 +154,24 @@ impl OverlayInteractionState {
 
     pub fn get_roam_vx(&self) -> f64 {
         self.roam_vx.lock().map(|g| *g).unwrap_or(0.0)
+    }
+
+    /// Returns the live logical bounding box of the visible cat silhouette (`rects[0]`)
+    /// inside the transparent pet overlay window, with a centered fallback.
+    pub fn get_cat_visual_box(&self) -> window_perch::CatVisualBox {
+        if let Ok(guard) = self.rects.lock() {
+            if let Some(first) = guard.first() {
+                if first.width > 20.0 && first.height > 20.0 {
+                    return window_perch::CatVisualBox {
+                        left: first.x,
+                        top: first.y,
+                        width: first.width,
+                        height: first.height,
+                    };
+                }
+            }
+        }
+        window_perch::CatVisualBox::default()
     }
 }
 
@@ -635,11 +653,13 @@ fn try_snap_perch_to_nearby_window(
     let mon_size = monitor.size();
 
     let windows = window_perch::list_visible_app_windows(std::process::id());
+    let cat_box = interaction.get_cat_visual_box();
     let target = window_perch::find_best_perch_target(
         pos.x,
         pos.y,
         size.width as i32,
         size.height as i32,
+        cat_box,
         mon_pos.x,
         mon_pos.y,
         mon_size.width as i32,
@@ -752,11 +772,13 @@ fn spawn_window_perch_tracker(app: AppHandle) {
         let mon_size = monitor.size();
 
         let windows = window_perch::list_visible_app_windows(std::process::id());
+        let cat_box = interaction.get_cat_visual_box();
         match window_perch::compute_perch_follow_position(
             active.window_id,
             active.offset_x,
             size.width as i32,
             size.height as i32,
+            cat_box,
             mon_pos.x,
             mon_pos.y,
             mon_size.width as i32,
