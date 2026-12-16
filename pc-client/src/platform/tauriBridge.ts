@@ -378,6 +378,51 @@ export async function snapWindowToEdge(): Promise<boolean> {
   }
 }
 
+export interface TtsAudioPayload {
+  audio_base64: string;
+  mime_type: string;
+}
+
+export async function ttsEdgeSynthesize(params: {
+  text: string;
+  voice: string;
+  rate: number;
+  pitch: number;
+}): Promise<TtsAudioPayload | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { invoke } = await loadCoreModule();
+  return invoke<TtsAudioPayload>("tts_edge_synthesize", {
+    text: params.text,
+    voice: params.voice,
+    rate: params.rate,
+    pitch: params.pitch,
+  });
+}
+
+export async function ttsOpenAiSynthesize(params: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  voice: string;
+  text: string;
+  speed: number;
+}): Promise<TtsAudioPayload | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { invoke } = await loadCoreModule();
+  return invoke<TtsAudioPayload>("tts_openai_synthesize", {
+    baseUrl: params.baseUrl,
+    apiKey: params.apiKey,
+    model: params.model,
+    voice: params.voice,
+    text: params.text,
+    speed: params.speed,
+  });
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
@@ -393,4 +438,6 @@ export const tauriBridge = {
   listenDndChanged,
   listenSystemIdle,
   llmChatCompletion,
+  ttsEdgeSynthesize,
+  ttsOpenAiSynthesize,
 } as const;

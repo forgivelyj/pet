@@ -998,6 +998,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       setAppSettings(next);
       savePetAppSettings(next);
       localBrainRef.current?.updateSettings(next);
+      localTtsRef.current?.updateSettings(next.voice, {
+        baseUrl: next.llmBaseUrl,
+        apiKey: next.llmApiKey,
+      });
       void tauriBridge.broadcastSettingsUpdated();
       if (!injectedClient && next.wsUrl !== client.url) {
         client.disconnect();
@@ -1011,6 +1015,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     },
     [client, injectedClient],
   );
+
+  // Keep LocalSpeechSynthesizer synchronized with initial and cross-window updated voice settings
+  useEffect(() => {
+    localTtsRef.current?.updateSettings(appSettings.voice, {
+      baseUrl: appSettings.llmBaseUrl,
+      apiKey: appSettings.llmApiKey,
+    });
+  }, [appSettings]);
 
   const handleClearLogs = useCallback(() => {
     client.clearLogs();

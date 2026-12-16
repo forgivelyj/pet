@@ -11,6 +11,7 @@ use tauri::{
 };
 
 pub mod env_monitor;
+pub mod tts;
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SETTINGS_WINDOW_LABEL: &str = "settings";
@@ -672,6 +673,28 @@ async fn llm_chat_completion(
     Ok(content)
 }
 
+#[tauri::command]
+async fn tts_edge_synthesize(
+    text: String,
+    voice: String,
+    rate: f32,
+    pitch: f32,
+) -> Result<tts::TtsAudioResult, String> {
+    tts::synthesize_edge_tts(text, voice, rate, pitch).await
+}
+
+#[tauri::command]
+async fn tts_openai_synthesize(
+    base_url: String,
+    api_key: String,
+    model: String,
+    voice: String,
+    text: String,
+    speed: f32,
+) -> Result<tts::TtsAudioResult, String> {
+    tts::synthesize_openai_tts(base_url, api_key, model, voice, text, speed).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -719,6 +742,8 @@ pub fn run() {
             close_settings_window,
             broadcast_settings_updated,
             llm_chat_completion,
+            tts_edge_synthesize,
+            tts_openai_synthesize,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Desktop Pet Tauri application");

@@ -113,11 +113,53 @@ export async function testLlmConnection(
   }
 }
 
+export type TtsProvider = "edge" | "system" | "openai";
+
+export interface PetVoiceSettings {
+  /** Master switch to enable or mute spoken TTS replies. */
+  enabled: boolean;
+  /** Active TTS engine: free Microsoft Edge Neural, local OS speechSynthesis, or custom OpenAI-compatible API. */
+  provider: TtsProvider;
+  /** Selected OS SpeechSynthesisVoice name (empty = auto best zh-CN). */
+  systemVoiceName: string;
+  /** Selected Edge Neural voice short name (e.g. zh-CN-XiaoyiNeural). */
+  edgeVoice: string;
+  /** Optional custom OpenAI-compatible TTS Base URL (empty = inherit llmBaseUrl). */
+  openaiBaseUrl: string;
+  /** Optional custom OpenAI-compatible TTS API Key (empty = inherit llmApiKey). */
+  openaiApiKey: string;
+  /** OpenAI-compatible TTS model (e.g. tts-1, FunAudioLLM/CosyVoice2-0.5B). */
+  openaiModel: string;
+  /** OpenAI-compatible TTS voice name / ID (e.g. nova, alloy, custom clone ID). */
+  openaiVoice: string;
+  /** Speech speed multiplier (0.6 ~ 1.6). */
+  rate: number;
+  /** Speech pitch multiplier (0.6 ~ 1.6). */
+  pitch: number;
+  /** Playback volume (0.0 ~ 1.0). */
+  volume: number;
+}
+
+export const DEFAULT_VOICE_SETTINGS: PetVoiceSettings = {
+  enabled: true,
+  provider: "edge",
+  systemVoiceName: "",
+  edgeVoice: "zh-CN-XiaoyiNeural",
+  openaiBaseUrl: "",
+  openaiApiKey: "",
+  openaiModel: "tts-1",
+  openaiVoice: "nova",
+  rate: 1.05,
+  pitch: 1.06,
+  volume: 0.95,
+};
+
 export interface PetAppSettings {
   wsUrl: string;
   llmBaseUrl: string;
   llmApiKey: string;
   llmModel: string;
+  voice?: PetVoiceSettings;
 }
 
 export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
@@ -125,6 +167,7 @@ export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
   llmBaseUrl: "https://api.openai.com/v1",
   llmApiKey: "",
   llmModel: "gpt-4o-mini",
+  voice: { ...DEFAULT_VOICE_SETTINGS },
 };
 
 const SETTINGS_STORAGE_KEY = "ai_desktop_pet_settings_v1";
@@ -140,12 +183,62 @@ const LOCAL_SYSTEM_PROMPT = [
   "标签后紧跟自然口语正文，不要解释标签，回复尽量控制在 1~3 句内。",
 ].join("\n");
 
+function clampNum(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    return fallback;
+  }
+  return Math.max(min, Math.min(max, val));
+}
+
+export function resolveVoiceSettings(
+  voice?: Partial<PetVoiceSettings> | null,
+): PetVoiceSettings {
+  const provider: TtsProvider =
+    voice?.provider === "edge" ||
+    voice?.provider === "system" ||
+    voice?.provider === "openai"
+      ? voice.provider
+      : DEFAULT_VOICE_SETTINGS.provider;
+
+  return {
+    enabled:
+      typeof voice?.enabled === "boolean"
+        ? voice.enabled
+        : DEFAULT_VOICE_SETTINGS.enabled,
+    provider,
+    systemVoiceName:
+      typeof voice?.systemVoiceName === "string" ? voice.systemVoiceName : "",
+    edgeVoice:
+      typeof voice?.edgeVoice === "string" && voice.edgeVoice.trim().length > 0
+        ? voice.edgeVoice.trim()
+        : DEFAULT_VOICE_SETTINGS.edgeVoice,
+    openaiBaseUrl:
+      typeof voice?.openaiBaseUrl === "string"
+        ? voice.openaiBaseUrl.trim().replace(/\/+$/, "")
+        : "",
+    openaiApiKey:
+      typeof voice?.openaiApiKey === "string" ? voice.openaiApiKey.trim() : "",
+    openaiModel:
+      typeof voice?.openaiModel === "string" && voice.openaiModel.trim().length > 0
+        ? voice.openaiModel.trim()
+        : DEFAULT_VOICE_SETTINGS.openaiModel,
+    openaiVoice:
+      typeof voice?.openaiVoice === "string" && voice.openaiVoice.trim().length > 0
+        ? voice.openaiVoice.trim()
+        : DEFAULT_VOICE_SETTINGS.openaiVoice,
+    rate: clampNum(voice?.rate, DEFAULT_VOICE_SETTINGS.rate, 0.6, 1.6),
+    pitch: clampNum(voice?.pitch, DEFAULT_VOICE_SETTINGS.pitch, 0.6, 1.6),
+    volume: clampNum(voice?.volume, DEFAULT_VOICE_SETTINGS.volume, 0, 1),
+  };
+}
+
 export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
   const base: PetAppSettings = {
     ...DEFAULT_LOCAL_SETTINGS,
     wsUrl: defaultWsUrl && defaultWsUrl.trim().length > 0
       ? defaultWsUrl.trim()
       : DEFAULT_LOCAL_SETTINGS.wsUrl,
+    voice: { ...DEFAULT_VOICE_SETTINGS },
   };
   if (typeof window === "undefined" || !window.localStorage) {
     return base;
@@ -171,6 +264,7 @@ export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
         typeof parsed.llmModel === "string" && parsed.llmModel.trim().length > 0
           ? parsed.llmModel.trim()
           : base.llmModel,
+      voice: resolveVoiceSettings(parsed.voice),
     };
   } catch {
     return base;

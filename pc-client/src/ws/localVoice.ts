@@ -1,10 +1,20 @@
 /**
- * Standalone Local Voice (Web Speech API STT + TTS)
+ * Standalone Local Voice (Web Speech API STT + Multi-Engine TTS)
  *
- * Enables push-to-talk speech recognition and spoken replies when the desktop
- * app is running in standalone / Direct AI mode without an external `pet-core`
- * WebSocket server. Degrades safely in non-supporting WebViews or Node tests.
+ * Supports:
+ * 1. Free Microsoft Edge Neural TTS (via Rust Tauri command)
+ * 2. Local OS Web Speech `speechSynthesis` with selectable system voices + rate/pitch/volume
+ * 3. Custom OpenAI-compatible `/audio/speech` TTS endpoints (OpenAI, SiliconFlow, Fish Audio, CosyVoice, etc.)
+ *
+ * Degrades safely in non-supporting WebViews or Node/Vitest environments.
  */
+
+import { tauriBridge, type TtsAudioPayload } from "../platform/tauriBridge";
+import {
+  DEFAULT_VOICE_SETTINGS,
+  resolveVoiceSettings,
+  type PetVoiceSettings,
+} from "./localBrain";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -214,14 +224,77 @@ export class LocalSpeechRecognizer {
   }
 }
 
+export interface EdgeVoiceOption {
+  id: string;
+  label: string;
+  tag: string;
+}
+
+export const EDGE_NEURAL_VOICES: readonly EdgeVoiceOption[] = [
+  { id: "zh-CN-XiaoyiNeural", label: "晓伊 · 软萌少女", tag: "推荐 · 桌宠绝配" },
+  { id: "zh-CN-XiaoxiaoNeural", label: "晓晓 · 温柔活泼", tag: "自然亲切" },
+  { id: "zh-CN-YunxiNeural", label: "云希 · 元气少年", tag: "清爽阳光" },
+  { id: "zh-CN-YunjianNeural", label: "云健 · 沉稳磁性", tag: "低沉靠谱" },
+  { id: "zh-CN-YunyangNeural", label: "云扬 · 清晰播音", tag: "新闻质感" },
+  { id: "zh-CN-liaoning-XiaobeiNeural", label: "晓北 · 东北方言", tag: "搞笑奶牛猫" },
+  { id: "zh-CN-shaanxi-XiaoniNeural", label: "晓妮 · 陕西风味", tag: "特色方言" },
+  { id: "zh-TW-HsiaoChenNeural", label: "晓臻 · 温柔台湾腔", tag: "软糯治愈" },
+];
+
+export interface SystemVoiceOption {
+  name: string;
+  lang: string;
+}
+
+/** Lists available OS SpeechSynthesis voices with Chinese voices prioritized first. */
+export function listSystemVoices(): SystemVoiceOption[] {
+  if (
+    typeof window === "undefined" ||
+    typeof window.speechSynthesis === "undefined" ||
+    typeof window.speechSynthesis.getVoices !== "function"
+  ) {
+    return [];
+  }
+  const voices = window.speechSynthesis.getVoices();
+  return [...voices]
+    .sort((a, b) => {
+      const aZh = a.lang.toLowerCase().startsWith("zh") ? 0 : 1;
+      const bZh = b.lang.toLowerCase().startsWith("zh") ? 0 : 1;
+      if (aZh !== bZh) {
+        return aZh - bZh;
+      }
+      return a.name.localeCompare(b.name);
+    })
+    .map((v) => ({ name: v.name, lang: v.lang }));
+}
+
+function base64ToAudioBlobUrl(payload: TtsAudioPayload): string {
+  const binary = window.atob(payload.audio_base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: payload.mime_type || "audio/mpeg" });
+  return URL.createObjectURL(blob);
+}
+
 export class LocalSpeechSynthesizer {
   private speaking = false;
+  private settings: PetVoiceSettings = { ...DEFAULT_VOICE_SETTINGS };
+  private fallbackLlm: { baseUrl: string; apiKey: string } = {
+    baseUrl: "https://api.openai.com/v1",
+    apiKey: "",
+  };
+  private currentAudio: HTMLAudioElement | null = null;
+  private currentObjectUrl: string | null = null;
+  private playSeq = 0;
 
   public get isSupported(): boolean {
     return (
       typeof window !== "undefined" &&
-      typeof window.speechSynthesis !== "undefined" &&
-      typeof window.SpeechSynthesisUtterance !== "undefined"
+      (tauriBridge.isTauriRuntime() ||
+        (typeof window.speechSynthesis !== "undefined" &&
+          typeof window.SpeechSynthesisUtterance !== "undefined"))
     );
   }
 
@@ -229,57 +302,263 @@ export class LocalSpeechSynthesizer {
     return this.speaking;
   }
 
-  public speak(
+  public updateSettings(
+    voice?: Partial<PetVoiceSettings> | null,
+    fallbackLlm?: { baseUrl: string; apiKey: string },
+  ): void {
+    this.settings = resolveVoiceSettings(voice);
+    if (fallbackLlm) {
+      this.fallbackLlm = fallbackLlm;
+    }
+  }
+
+  private cleanupAudio(): void {
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause();
+        this.currentAudio.src = "";
+      } catch {
+        // ignore
+      }
+      this.currentAudio = null;
+    }
+    if (this.currentObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.currentObjectUrl);
+      } catch {
+        // ignore
+      }
+      this.currentObjectUrl = null;
+    }
+  }
+
+  private playAudioPayload(
+    payload: TtsAudioPayload,
+    seq: number,
+    volume: number,
+    options?: { onStart?: () => void; onEnd?: () => void; onError?: (err: string) => void },
+  ): void {
+    if (seq !== this.playSeq) {
+      return;
+    }
+    try {
+      this.cleanupAudio();
+      const url = base64ToAudioBlobUrl(payload);
+      this.currentObjectUrl = url;
+      const audio = new Audio(url);
+      audio.volume = Math.max(0, Math.min(1, volume));
+      this.currentAudio = audio;
+
+      audio.onended = () => {
+        if (seq === this.playSeq) {
+          this.speaking = false;
+          this.cleanupAudio();
+          options?.onEnd?.();
+        }
+      };
+      audio.onerror = () => {
+        if (seq === this.playSeq) {
+          this.speaking = false;
+          this.cleanupAudio();
+          options?.onError?.("音频解码播放失败");
+          options?.onEnd?.();
+        }
+      };
+
+      this.speaking = true;
+      options?.onStart?.();
+      void audio.play().catch((err) => {
+        if (seq === this.playSeq) {
+          this.speaking = false;
+          this.cleanupAudio();
+          const msg = err instanceof Error ? err.message : String(err);
+          options?.onError?.(`播放失败: ${msg}`);
+          options?.onEnd?.();
+        }
+      });
+    } catch (err) {
+      this.speaking = false;
+      this.cleanupAudio();
+      const msg = err instanceof Error ? err.message : String(err);
+      options?.onError?.(msg);
+      options?.onEnd?.();
+    }
+  }
+
+  private speakViaSystem(
     text: string,
-    options?: {
-      lang?: string;
-      onStart?: () => void;
-      onEnd?: () => void;
-    },
+    seq: number,
+    voiceCfg: PetVoiceSettings,
+    options?: { lang?: string; onStart?: () => void; onEnd?: () => void },
   ): boolean {
-    const trimmed = text.trim();
-    if (!trimmed || !this.isSupported) {
+    if (
+      typeof window === "undefined" ||
+      typeof window.speechSynthesis === "undefined" ||
+      typeof window.SpeechSynthesisUtterance === "undefined"
+    ) {
+      if (seq === this.playSeq) {
+        this.speaking = false;
+        options?.onEnd?.();
+      }
       return false;
     }
 
     try {
       window.speechSynthesis.cancel();
-      const utterance = new window.SpeechSynthesisUtterance(trimmed);
+      const utterance = new window.SpeechSynthesisUtterance(text);
       utterance.lang = options?.lang ?? "zh-CN";
-      utterance.rate = 1.05;
-      utterance.pitch = 1.08;
+      utterance.rate = voiceCfg.rate;
+      utterance.pitch = voiceCfg.pitch;
+      utterance.volume = voiceCfg.volume;
+
+      const voices = window.speechSynthesis.getVoices();
+      if (voices.length > 0) {
+        const matched = voiceCfg.systemVoiceName
+          ? voices.find((v) => v.name === voiceCfg.systemVoiceName)
+          : voices.find((v) => v.lang.toLowerCase().startsWith("zh"));
+        if (matched) {
+          utterance.voice = matched;
+          utterance.lang = matched.lang || utterance.lang;
+        }
+      }
+
       utterance.onstart = () => {
-        this.speaking = true;
-        options?.onStart?.();
+        if (seq === this.playSeq) {
+          this.speaking = true;
+          options?.onStart?.();
+        }
       };
       utterance.onend = () => {
-        this.speaking = false;
-        options?.onEnd?.();
+        if (seq === this.playSeq) {
+          this.speaking = false;
+          options?.onEnd?.();
+        }
       };
       utterance.onerror = () => {
-        this.speaking = false;
-        options?.onEnd?.();
+        if (seq === this.playSeq) {
+          this.speaking = false;
+          options?.onEnd?.();
+        }
       };
       this.speaking = true;
       options?.onStart?.();
       window.speechSynthesis.speak(utterance);
       return true;
     } catch {
-      this.speaking = false;
-      options?.onEnd?.();
+      if (seq === this.playSeq) {
+        this.speaking = false;
+        options?.onEnd?.();
+      }
       return false;
     }
   }
 
-  public stop(): void {
-    if (!this.isSupported) {
-      this.speaking = false;
-      return;
+  public speak(
+    text: string,
+    options?: {
+      lang?: string;
+      voiceOverride?: PetVoiceSettings;
+      fallbackLlmOverride?: { baseUrl: string; apiKey: string };
+      onStart?: () => void;
+      onEnd?: () => void;
+      onError?: (message: string) => void;
+    },
+  ): boolean {
+    const trimmed = text.trim();
+    const voiceCfg = options?.voiceOverride ?? this.settings;
+    if (!trimmed || !voiceCfg.enabled || !this.isSupported) {
+      return false;
     }
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // ignore
+
+    this.stop();
+    const seq = ++this.playSeq;
+
+    // 1. Free Microsoft Edge Neural TTS (via native Rust WebSocket)
+    if (voiceCfg.provider === "edge" && tauriBridge.isTauriRuntime()) {
+      this.speaking = true;
+      options?.onStart?.();
+      void tauriBridge
+        .ttsEdgeSynthesize({
+          text: trimmed,
+          voice: voiceCfg.edgeVoice,
+          rate: voiceCfg.rate,
+          pitch: voiceCfg.pitch,
+        })
+        .then((payload) => {
+          if (seq !== this.playSeq) {
+            return;
+          }
+          if (payload) {
+            this.playAudioPayload(payload, seq, voiceCfg.volume, options);
+          } else {
+            this.speakViaSystem(trimmed, seq, voiceCfg, options);
+          }
+        })
+        .catch((err) => {
+          if (seq !== this.playSeq) {
+            return;
+          }
+          const msg = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+          options?.onError?.(`Edge 神经语音暂不可用，已自动回退系统音色 (${msg})`);
+          this.speakViaSystem(trimmed, seq, voiceCfg, options);
+        });
+      return true;
+    }
+
+    // 2. Custom OpenAI-compatible `/audio/speech` TTS (via native Rust HTTP)
+    if (voiceCfg.provider === "openai" && tauriBridge.isTauriRuntime()) {
+      const llmFallback = options?.fallbackLlmOverride ?? this.fallbackLlm;
+      const baseUrl = voiceCfg.openaiBaseUrl || llmFallback.baseUrl;
+      const apiKey = voiceCfg.openaiApiKey || llmFallback.apiKey;
+      this.speaking = true;
+      options?.onStart?.();
+      void tauriBridge
+        .ttsOpenAiSynthesize({
+          baseUrl,
+          apiKey,
+          model: voiceCfg.openaiModel,
+          voice: voiceCfg.openaiVoice,
+          text: trimmed,
+          speed: voiceCfg.rate,
+        })
+        .then((payload) => {
+          if (seq !== this.playSeq) {
+            return;
+          }
+          if (payload) {
+            this.playAudioPayload(payload, seq, voiceCfg.volume, options);
+          } else {
+            this.speakViaSystem(trimmed, seq, voiceCfg, options);
+          }
+        })
+        .catch((err) => {
+          if (seq !== this.playSeq) {
+            return;
+          }
+          const msg = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+          options?.onError?.(`自定义 TTS 调用失败: ${msg}`);
+          this.speaking = false;
+          options?.onEnd?.();
+        });
+      return true;
+    }
+
+    // 3. Local OS Web Speech `speechSynthesis` (always works offline / in browser)
+    return this.speakViaSystem(trimmed, seq, voiceCfg, options);
+  }
+
+  public stop(): void {
+    this.playSeq += 1;
+    this.cleanupAudio();
+    if (
+      typeof window !== "undefined" &&
+      typeof window.speechSynthesis !== "undefined"
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
     }
     this.speaking = false;
   }

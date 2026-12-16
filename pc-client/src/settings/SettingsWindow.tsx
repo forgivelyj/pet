@@ -6,11 +6,27 @@
  * card clipping, no duplicate titlebar, sticky footer actions, and clean tabs.
  */
 
-import { useCallback, useState, type FormEvent, type ReactElement } from "react";
 import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+} from "react";
+import {
+  resolveVoiceSettings,
   testLlmConnection,
   type PetAppSettings,
+  type PetVoiceSettings,
+  type TtsProvider,
 } from "../ws/localBrain";
+import {
+  EDGE_NEURAL_VOICES,
+  LocalSpeechSynthesizer,
+  listSystemVoices,
+  type SystemVoiceOption,
+} from "../ws/localVoice";
 
 export interface SettingsWindowProps {
   settings: PetAppSettings;
@@ -18,7 +34,7 @@ export interface SettingsWindowProps {
   onClose: () => void;
 }
 
-type SettingsTab = "ai" | "guide" | "advanced";
+type SettingsTab = "ai" | "voice" | "guide" | "advanced";
 
 interface LlmPreset {
   id: string;
@@ -77,7 +93,17 @@ export function SettingsWindow({
   const [llmApiKey, setLlmApiKey] = useState(settings.llmApiKey);
   const [llmModel, setLlmModel] = useState(settings.llmModel);
   const [wsUrl, setWsUrl] = useState(settings.wsUrl);
+  const [voice, setVoice] = useState<PetVoiceSettings>(() =>
+    resolveVoiceSettings(settings.voice),
+  );
   const [showApiKey, setShowApiKey] = useState(false);
+
+  const [systemVoices, setSystemVoices] = useState<SystemVoiceOption[]>(() =>
+    listSystemVoices(),
+  );
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [voicePreviewMsg, setVoicePreviewMsg] = useState<string | null>(null);
+  const previewSynthRef = useRef<LocalSpeechSynthesizer | null>(null);
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
@@ -86,14 +112,33 @@ export function SettingsWindow({
   } | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  useEffect(() => {
+    const refresh = () => setSystemVoices(listSystemVoices());
+    refresh();
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.addEventListener?.("voiceschanged", refresh);
+      return () => {
+        window.speechSynthesis.removeEventListener?.("voiceschanged", refresh);
+      };
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      previewSynthRef.current?.stop();
+    };
+  }, []);
+
   const buildCurrentSettings = useCallback(
     (): PetAppSettings => ({
       wsUrl: wsUrl.trim() || "ws://127.0.0.1:8765/ws/pet",
       llmBaseUrl: llmBaseUrl.trim() || "https://api.openai.com/v1",
       llmApiKey: llmApiKey.trim(),
       llmModel: llmModel.trim() || "gpt-4o-mini",
+      voice: resolveVoiceSettings(voice),
     }),
-    [llmApiKey, llmBaseUrl, llmModel, wsUrl],
+    [llmApiKey, llmBaseUrl, llmModel, voice, wsUrl],
   );
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -117,10 +162,44 @@ export function SettingsWindow({
     setTestResult(result);
   };
 
+  const handlePreviewVoice = () => {
+    if (!previewSynthRef.current) {
+      previewSynthRef.current = new LocalSpeechSynthesizer();
+    }
+    if (previewPlaying) {
+      previewSynthRef.current.stop();
+      setPreviewPlaying(false);
+      return;
+    }
+    setVoicePreviewMsg(null);
+    const voiceCfg: PetVoiceSettings = { ...voice, enabled: true };
+    const started = previewSynthRef.current.speak(
+      "喵呜~ 铲屎官好呀，今天也要元气满满哦！",
+      {
+        voiceOverride: voiceCfg,
+        fallbackLlmOverride: {
+          baseUrl: llmBaseUrl.trim() || "https://api.openai.com/v1",
+          apiKey: llmApiKey.trim(),
+        },
+        onStart: () => setPreviewPlaying(true),
+        onEnd: () => setPreviewPlaying(false),
+        onError: (msg) => setVoicePreviewMsg(msg),
+      },
+    );
+    if (!started) {
+      setVoicePreviewMsg("当前运行环境不支持语音播放");
+    }
+  };
+
   const applyPreset = (preset: LlmPreset) => {
     setLlmBaseUrl(preset.baseUrl);
     setLlmModel(preset.model);
     setTestResult(null);
+  };
+
+  const updateVoice = (patch: Partial<PetVoiceSettings>) => {
+    setVoice((prev) => ({ ...prev, ...patch }));
+    setVoicePreviewMsg(null);
   };
 
   const hasApiKey = llmApiKey.trim().length > 0;
@@ -140,7 +219,16 @@ export function SettingsWindow({
           className={`settings-tab${activeTab === "ai" ? " is-active" : ""}`}
           onClick={() => setActiveTab("ai")}
         >
-          🤖 AI 模型与连接
+          🤖 AI 模型
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "voice"}
+          className={`settings-tab${activeTab === "voice" ? " is-active" : ""}`}
+          onClick={() => setActiveTab("voice")}
+        >
+          🔊 语音与音色
         </button>
         <button
           type="button"
@@ -149,7 +237,7 @@ export function SettingsWindow({
           className={`settings-tab${activeTab === "guide" ? " is-active" : ""}`}
           onClick={() => setActiveTab("guide")}
         >
-          🐾 互动与快捷键
+          🐾 互动指南
         </button>
         <button
           type="button"
@@ -254,6 +342,219 @@ export function SettingsWindow({
           </div>
         )}
 
+        {activeTab === "voice" && (
+          <div className="settings-section-stack">
+            <div className="settings-card">
+              <div className="settings-card__header">
+                <span className="settings-card__title">语音播报与引擎</span>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={voice.enabled}
+                    onChange={(e) => updateVoice({ enabled: e.target.checked })}
+                  />
+                  <span>{voice.enabled ? "已开启语音播报" : "已静音"}</span>
+                </label>
+              </div>
+
+              <div className="settings-preset-row">
+                {(
+                  [
+                    { id: "edge", label: "✨ 免费神经音色 (Edge)" },
+                    { id: "system", label: "💻 系统本地音色" },
+                    { id: "openai", label: "🎛️ 自定义 TTS 接口" },
+                  ] as Array<{ id: TtsProvider; label: string }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`settings-preset-btn${
+                      voice.provider === item.id ? " is-active" : ""
+                    }`}
+                    onClick={() => updateVoice({ provider: item.id })}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {voice.provider === "edge" && (
+                <label className="settings-field">
+                  <span className="settings-field__label">
+                    神经音色选择（免 Key，断网自动回退系统音色）
+                  </span>
+                  <select
+                    className="settings-input"
+                    value={voice.edgeVoice}
+                    onChange={(e) => updateVoice({ edgeVoice: e.target.value })}
+                  >
+                    {EDGE_NEURAL_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}（{v.tag}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {voice.provider === "system" && (
+                <label className="settings-field">
+                  <span className="settings-field__label">
+                    系统已安装音色（共检测到 {systemVoices.length} 个）
+                  </span>
+                  <select
+                    className="settings-input"
+                    value={voice.systemVoiceName}
+                    onChange={(e) =>
+                      updateVoice({ systemVoiceName: e.target.value })
+                    }
+                  >
+                    <option value="">自动选择最佳中文系统音色</option>
+                    {systemVoices.map((v) => (
+                      <option key={`${v.name}-${v.lang}`} value={v.name}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {voice.provider === "openai" && (
+                <>
+                  <label className="settings-field">
+                    <span className="settings-field__label">
+                      TTS Base URL（留空则沿用上方大模型地址）
+                    </span>
+                    <input
+                      type="text"
+                      className="settings-input"
+                      value={voice.openaiBaseUrl}
+                      onChange={(e) =>
+                        updateVoice({ openaiBaseUrl: e.target.value })
+                      }
+                      placeholder="https://api.openai.com/v1 或 https://api.siliconflow.cn/v1"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="settings-field">
+                    <span className="settings-field__label">
+                      TTS API Key（留空则沿用上方大模型 Key）
+                    </span>
+                    <input
+                      type="password"
+                      className="settings-input"
+                      value={voice.openaiApiKey}
+                      onChange={(e) =>
+                        updateVoice({ openaiApiKey: e.target.value })
+                      }
+                      placeholder="留空自动复用"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <div className="settings-two-col">
+                    <label className="settings-field">
+                      <span className="settings-field__label">TTS 模型</span>
+                      <input
+                        type="text"
+                        className="settings-input"
+                        value={voice.openaiModel}
+                        onChange={(e) =>
+                          updateVoice({ openaiModel: e.target.value })
+                        }
+                        placeholder="tts-1 / CosyVoice2"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="settings-field">
+                      <span className="settings-field__label">音色 ID (Voice)</span>
+                      <input
+                        type="text"
+                        className="settings-input"
+                        value={voice.openaiVoice}
+                        onChange={(e) =>
+                          updateVoice({ openaiVoice: e.target.value })
+                        }
+                        placeholder="nova / alloy / 自定义ID"
+                        spellCheck={false}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="settings-card">
+              <div className="settings-card__header">
+                <span className="settings-card__title">音调、语速与音量微调</span>
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={handlePreviewVoice}
+                >
+                  {previewPlaying ? "⏹️ 停止试听" : "🔊 试听当前音色"}
+                </button>
+              </div>
+
+              <label className="settings-slider-row">
+                <span>语速</span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.6}
+                  step={0.05}
+                  value={voice.rate}
+                  onChange={(e) =>
+                    updateVoice({ rate: Number(e.target.value) })
+                  }
+                />
+                <span className="settings-slider-val">
+                  {voice.rate.toFixed(2)}x
+                </span>
+              </label>
+
+              <label className="settings-slider-row">
+                <span>音调</span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.6}
+                  step={0.05}
+                  value={voice.pitch}
+                  onChange={(e) =>
+                    updateVoice({ pitch: Number(e.target.value) })
+                  }
+                />
+                <span className="settings-slider-val">
+                  {voice.pitch.toFixed(2)}x
+                </span>
+              </label>
+
+              <label className="settings-slider-row">
+                <span>音量</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={voice.volume}
+                  onChange={(e) =>
+                    updateVoice({ volume: Number(e.target.value) })
+                  }
+                />
+                <span className="settings-slider-val">
+                  {Math.round(voice.volume * 100)}%
+                </span>
+              </label>
+
+              {voicePreviewMsg && (
+                <div className="settings-banner is-error" role="status">
+                  ⚠️ {voicePreviewMsg}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {activeTab === "guide" && (
           <div className="settings-section-stack">
             <div className="settings-card">
@@ -306,7 +607,7 @@ export function SettingsWindow({
               </label>
 
               <p className="settings-note">
-                纯桌面模式下无需启动 Python 后端；未连接后端时，桌宠会自动使用「AI 模型与连接」中配置的直连 API Key 进行对话与语音互动。
+                纯桌面模式下无需启动 Python 后端；未连接后端时，桌宠会自动使用「AI 模型」和「语音与音色」中的配置进行对话与播报。
               </p>
             </div>
           </div>
@@ -330,14 +631,16 @@ export function SettingsWindow({
         </div>
 
         <div className="settings-footer__actions">
-          <button
-            type="button"
-            className="settings-btn"
-            disabled={testing}
-            onClick={() => void handleTestConnection()}
-          >
-            {testing ? "测试中…" : "测试连接"}
-          </button>
+          {activeTab === "ai" && (
+            <button
+              type="button"
+              className="settings-btn"
+              disabled={testing}
+              onClick={() => void handleTestConnection()}
+            >
+              {testing ? "测试中…" : "测试连接"}
+            </button>
+          )}
           <button type="submit" className="settings-btn is-primary">
             保存设置
           </button>
