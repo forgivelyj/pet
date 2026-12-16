@@ -32,6 +32,7 @@ import {
   type PetRenderFrame,
   type RgbTuple,
 } from "./animations";
+import { getCowCatSprite, preloadCowCatSprites } from "./petSprites";
 
 export const DEFAULT_PET_CANVAS_WIDTH = 220;
 export const DEFAULT_PET_CANVAS_HEIGHT = 200;
@@ -837,6 +838,90 @@ function drawPetFrame(
   ctx.rotate(body.rotationRad);
   ctx.scale(body.scaleX, body.scaleY);
 
+  const isBlinking =
+    frame.leftEye.openness < 0.25 && frame.rightEye.openness < 0.25;
+  const sprite = getCowCatSprite(frame.emotion, isBlinking);
+
+  if (sprite) {
+    // 2s-a. Soft ambient glow behind the illustrated cow cat while speaking/streaming
+    if (options.isStreaming) {
+      const pulse = 0.5 + 0.5 * Math.sin(frame.timeSec * 6.0);
+      const auraR = g.unit * (0.43 + pulse * 0.04);
+      const auraGrad = ctx.createRadialGradient(0, 0, auraR * 0.35, 0, 0, auraR);
+      auraGrad.addColorStop(0, rgbToCss(palette.glowRgb, 0.22 + pulse * 0.14));
+      auraGrad.addColorStop(1, rgbToCss(palette.glowRgb, 0));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+      ctx.fillStyle = auraGrad;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2s-b. Illustrated chibi cow-cat transparent PNG sprite with subtle parallax
+    const spriteSize = g.unit * 0.90;
+    const parallaxX = body.headYawRad * g.unit * 0.028;
+    const parallaxY = body.headPitchRad * g.unit * 0.022;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    ctx.drawImage(
+      sprite,
+      -spriteSize * 0.5 + parallaxX,
+      -spriteSize * 0.49 + parallaxY,
+      spriteSize,
+      spriteSize,
+    );
+    ctx.restore();
+
+    // 2s-c. Subtle streaming micro-equalizer below paws when speaking/streaming
+    if (options.isStreaming) {
+      ctx.save();
+      const barCount = 5;
+      const spacing = 4.8;
+      const baseY = spriteSize * 0.43;
+      for (let i = 0; i < barCount; i += 1) {
+        const idx = i - (barCount - 1) / 2;
+        const amp =
+          0.35 + 0.65 * Math.abs(Math.sin(frame.timeSec * 8.5 + i * 0.95));
+        const barH = 2.2 + amp * 4.2;
+        ctx.fillStyle = rgbToCss(palette.eyeRgb, 0.78 + amp * 0.22);
+        traceRoundedRect(ctx, idx * spacing - 1, baseY - barH * 0.5, 2.2, barH, 1.1);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 2s-d. Floating emotion micro-effects (Zzz, thinking dots, dizzy stars, listening waves)
+    drawEmotionEffects(ctx, frame, g);
+
+    // 2s-e. Subtle DND badge when dndMode is active
+    if (options.dndMode) {
+      drawDndBadge(ctx, g);
+    }
+
+    ctx.restore(); // end companion body transform
+
+    // 3. Subtle local pat-ripple rings in canvas space
+    for (const ripple of options.ripples) {
+      const p = clamp(ripple.ageSec / PAT_RIPPLE_DURATION_SEC, 0, 1);
+      const radius = 6 + p * 24;
+      const alpha = (1 - p) * 0.55;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = rgbToCss(palette.eyeRgb, alpha);
+      ctx.lineWidth = 1.6 * (1 - p * 0.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+    return;
+  }
+
   // Subtle ambient streaming aura around companion while speaking/streaming
   if (options.isStreaming) {
     const pulse = 0.5 + 0.5 * Math.sin(frame.timeSec * 6.0);
@@ -1227,6 +1312,11 @@ export function PetCanvas({
   const [cursorMode, setCursorMode] = useState<"default" | "pointer" | "grabbing">(
     "default",
   );
+
+  // Preload illustrated cow-cat PNG sprites on mount
+  useEffect(() => {
+    preloadCowCatSprites();
+  }, []);
 
   // Sync authoritative emotion changes
   useEffect(() => {
