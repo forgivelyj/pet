@@ -423,6 +423,19 @@ export async function ttsOpenAiSynthesize(params: {
   });
 }
 
+/** Toggles whether the floating pet window can accept OS focus (true only while typing in quick chat). */
+export async function setWindowFocusable(focusable: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("set_window_focusable", { focusable });
+  } catch {
+    // ignore
+  }
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
@@ -430,6 +443,7 @@ export const tauriBridge = {
   updateHitRects,
   startWindowDrag,
   snapWindowToEdge,
+  setWindowFocusable,
   setAlwaysOnTop,
   openSettingsWindow,
   closeSettingsWindow,

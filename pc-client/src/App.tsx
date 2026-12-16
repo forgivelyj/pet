@@ -752,6 +752,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   }, [contextMenu]);
 
   // 3. Synchronize OS click-through state safely with Tauri host
+  // In Tauri runtime, Rust's precision HitRect poller manages pass-through
+  // automatically (and respects tray ClickThroughLockState) so we must NOT
+  // overwrite it with `setClickThrough(false)` from the frontend.
   const shouldIgnoreCursor = computeClickThroughIgnore({
     clickThroughLocked,
     isHoveringCharacter,
@@ -764,12 +767,24 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   });
 
   useEffect(() => {
+    if (tauriBridge.isTauriRuntime()) {
+      return;
+    }
     if (lastAppliedClickThroughRef.current === shouldIgnoreCursor) {
       return;
     }
     lastAppliedClickThroughRef.current = shouldIgnoreCursor;
     void tauriBridge.setClickThrough(shouldIgnoreCursor);
   }, [shouldIgnoreCursor]);
+
+  // Keep the floating pet non-focus-stealing (WS_EX_NOACTIVATE) unless the
+  // user explicitly opens the inline quick-chat input to type a message.
+  useEffect(() => {
+    if (!tauriBridge.isTauriRuntime()) {
+      return;
+    }
+    void tauriBridge.setWindowFocusable(isQuickChatOpen);
+  }, [isQuickChatOpen]);
 
   // 4. Dismiss context menu on outside pointerdown, Escape, or window blur
   useEffect(() => {

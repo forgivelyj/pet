@@ -307,6 +307,22 @@ fn snap_window_to_edge(window: Window) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Toggle whether the floating pet window can take OS keyboard focus.
+///
+/// Kept `false` by default (Windows `WS_EX_NOACTIVATE`) so hovering or clicking
+/// the desktop pet never steals focus from the user's active browser/IDE/game.
+/// Temporarily set to `true` only while the inline quick-chat input is open.
+#[tauri::command]
+fn set_window_focusable(window: Window, focusable: bool) -> Result<(), String> {
+    window
+        .set_focusable(focusable)
+        .map_err(|err| format!("set_focusable failed: {err}"))?;
+    if focusable {
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
 /// Toggle whether the floating pet window stays pinned above other windows.
 #[tauri::command]
 fn set_always_on_top(window: Window, always_on_top: bool) -> Result<(), String> {
@@ -412,7 +428,6 @@ fn reset_main_window_position(app: &AppHandle) {
         let _ = window.set_position(PhysicalPosition::new(x.max(mon_pos.x), y.max(mon_pos.y)));
     }
     let _ = window.show();
-    let _ = window.set_focus();
 }
 
 fn toggle_main_window_visibility(app: &AppHandle) {
@@ -422,7 +437,6 @@ fn toggle_main_window_visibility(app: &AppHandle) {
             let _ = window.hide();
         } else {
             let _ = window.show();
-            let _ = window.set_focus();
         }
     }
 }
@@ -452,14 +466,14 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
             let locked = lock_state.is_locked().unwrap_or(false);
             let interaction = app.state::<OverlayInteractionState>();
 
-            // Track window position for shake detection & drag-end snapping
+            // Track window position ONLY while a user-initiated drag is active
             if let Ok(pos) = window.outer_position() {
                 let now = Instant::now();
                 let current_xy = (pos.x, pos.y);
                 let moved = last_win_pos.map(|prev| prev != current_xy).unwrap_or(false);
                 last_win_pos = Some(current_xy);
 
-                if interaction.is_drag_active() || moved {
+                if interaction.is_drag_active() {
                     if moved {
                         drag_moved = true;
                         last_move_time = Some(now);
@@ -471,27 +485,26 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
                             if now.duration_since(t) >= Duration::from_millis(190) {
                                 drag_moved = false;
                                 interaction.set_drag_active(false);
+                                last_move_time = None;
                                 shake.reset();
                                 snap_webview_window_to_edge(&window);
                                 let _ = app.emit(EVENT_WINDOW_DRAG_ENDED, ());
                             }
                         }
-                    } else if interaction.is_drag_active() {
-                        // Drag initiated without moving yet; auto-clear after brief idle
-                        if last_move_time.is_none() {
-                            last_move_time = Some(now);
-                        } else if let Some(t) = last_move_time {
-                            if now.duration_since(t) >= Duration::from_millis(600) {
-                                interaction.set_drag_active(false);
-                                last_move_time = None;
-                                shake.reset();
-                            }
+                    } else if last_move_time.is_none() {
+                        last_move_time = Some(now);
+                    } else if let Some(t) = last_move_time {
+                        if now.duration_since(t) >= Duration::from_millis(600) {
+                            interaction.set_drag_active(false);
+                            last_move_time = None;
+                            shake.reset();
                         }
                     }
                 }
             }
 
-            // Precision click-through: compare OS cursor against logical HitRects
+            // Precision click-through: compare OS cursor against logical HitRects.
+            // Default to `true` (pass-through) on query error so other apps are never blocked.
             let desired_ignore = if locked {
                 true
             } else if interaction.is_drag_active() {
@@ -504,7 +517,7 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
                 let ly = (cursor.y - f64::from(win_pos.y)) / scale;
                 !interaction.is_point_hit(lx, ly)
             } else {
-                false
+                true
             };
 
             if last_ignore != Some(desired_ignore)
@@ -711,7 +724,9 @@ pub fn run() {
             spawn_overlay_interaction_poller(app.handle().clone());
 
             // Forward native OS file drops on the pet window to the frontend
+            // and keep the floating pet non-focus-stealing (WS_EX_NOACTIVATE on Windows) by default.
             if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = main_win.set_focusable(false);
                 let handle = app.handle().clone();
                 main_win.on_window_event(move |event| {
                     if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
@@ -737,6 +752,7 @@ pub fn run() {
             update_hit_rects,
             start_window_drag,
             snap_window_to_edge,
+            set_window_focusable,
             set_always_on_top,
             open_settings_window,
             close_settings_window,
