@@ -15,7 +15,8 @@ float clampf(float v, float lo, float hi) {
 }  // namespace
 
 ServoEasingPlanner::ServoEasingPlanner(ServoLimits limits) : limits_(limits) {
-  current_ = {limits_.pitch_center, limits_.yaw_center};
+  current_.pitch_deg = limits_.pitch_center;
+  current_.yaw_deg = limits_.yaw_center;
   start_ = current_;
   target_ = current_;
 }
@@ -30,10 +31,10 @@ float ServoEasingPlanner::ease_in_out_cubic(float t) {
 }
 
 ServoAngles ServoEasingPlanner::clamp_angles(float pitch, float yaw) const {
-  return {
-      clampf(pitch, limits_.pitch_min, limits_.pitch_max),
-      clampf(yaw, limits_.yaw_min, limits_.yaw_max),
-  };
+  ServoAngles out;
+  out.pitch_deg = clampf(pitch, limits_.pitch_min, limits_.pitch_max);
+  out.yaw_deg = clampf(yaw, limits_.yaw_min, limits_.yaw_max);
+  return out;
 }
 
 void ServoEasingPlanner::set_target(float pitch_deg,
