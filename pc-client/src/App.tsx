@@ -1544,38 +1544,40 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       onDragOver={handleHtmlDragOver}
       onDrop={handleHtmlDrop}
     >
-      {/* Subtle Top-Left Connection Status Pill */}
-      <button
-        type="button"
-        className="pet-status-badge"
-        style={STATUS_BADGE_BUTTON_STYLE}
-        title="点击打开桌宠设置（右键呼出菜单，快捷键 Ctrl+Shift+D）"
-        data-testid="pet-status-badge"
-        data-pet-interactive="true"
-        onClick={handleToggleDebugPanel}
-        onContextMenu={handleStatusBadgeContextMenu}
-        onMouseEnter={() => setIsHoveringStatusBadge(true)}
-        onMouseLeave={() => setIsHoveringStatusBadge(false)}
-      >
-        <span
-          className={`pet-status-dot ${isLocalMode ? "is-connected" : `is-${connectionStatus}`}`}
-          aria-hidden="true"
-        />
-        <span>
-          {isLocalMode
-            ? appSettings.llmApiKey.length > 0
-              ? "直连 AI"
-              : "本地模式"
-            : CONNECTION_STATUS_LABELS[connectionStatus]}
-        </span>
-        {isRecording && <span data-testid="pet-recording-badge">· 🎙️ 录音中</span>}
-        {isSpeaking && <span data-testid="pet-speaking-badge">· 🔊 播放中</span>}
-        {clickThroughLocked && (
-          <span style={STATUS_LOCK_TAG_STYLE} data-testid="pet-lock-indicator">
-            · 穿透锁定
+      {/* Subtle Top-Left Connection Status Pill (hidden by default in desktop overlay for a clean look) */}
+      {(!tauriBridge.isTauriRuntime() || isRecording || clickThroughLocked) && (
+        <button
+          type="button"
+          className="pet-status-badge"
+          style={STATUS_BADGE_BUTTON_STYLE}
+          title="点击打开桌宠设置（右键呼出菜单，快捷键 Ctrl+Shift+D）"
+          data-testid="pet-status-badge"
+          data-pet-interactive="true"
+          onClick={handleToggleDebugPanel}
+          onContextMenu={handleStatusBadgeContextMenu}
+          onMouseEnter={() => setIsHoveringStatusBadge(true)}
+          onMouseLeave={() => setIsHoveringStatusBadge(false)}
+        >
+          <span
+            className={`pet-status-dot ${isLocalMode ? "is-connected" : `is-${connectionStatus}`}`}
+            aria-hidden="true"
+          />
+          <span>
+            {isLocalMode
+              ? appSettings.llmApiKey.length > 0
+                ? "直连 AI"
+                : "本地模式"
+              : CONNECTION_STATUS_LABELS[connectionStatus]}
           </span>
-        )}
-      </button>
+          {isRecording && <span data-testid="pet-recording-badge">· 🎙️ 录音中</span>}
+          {isSpeaking && <span data-testid="pet-speaking-badge">· 🔊 播放中</span>}
+          {clickThroughLocked && (
+            <span style={STATUS_LOCK_TAG_STYLE} data-testid="pet-lock-indicator">
+              · 穿透锁定
+            </span>
+          )}
+        </button>
+      )}
 
       {/* Transparent Floating Pet Stage */}
       <main className="pet-stage" data-testid="pet-stage">
