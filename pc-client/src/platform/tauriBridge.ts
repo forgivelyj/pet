@@ -22,6 +22,7 @@ export const PET_PLATFORM_EVENTS = {
   FILES_DROPPED: "pet://files_dropped",
   SETTINGS_UPDATED: "pet://settings_updated",
   ROAM_EDGE_HIT: "pet://roam_edge_hit",
+  WINDOW_PERCH_CHANGED: "pet://window_perch_changed",
 } as const;
 
 export type PetPlatformEventName =
@@ -465,6 +466,50 @@ export async function setRoamVelocity(vx: number): Promise<void> {
   }
 }
 
+export interface WindowPerchChangedPayload {
+  perched: boolean;
+  window_title: string | null;
+}
+
+/** Enables or disables Phase 4 Shimeji-style application window perching. */
+export async function setWindowPerchEnabled(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("set_window_perch_enabled", { enabled });
+  } catch {
+    // ignore
+  }
+}
+
+/** Detaches the pet from any currently perched application window. */
+export async function detachWindowPerch(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("detach_window_perch");
+  } catch {
+    // ignore
+  }
+}
+
+/** Attempts to perch the pet onto the closest eligible OS application window edge. */
+export async function tryPerchOnNearbyWindow(): Promise<WindowPerchChangedPayload | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    return await invoke<WindowPerchChangedPayload>("try_perch_on_nearby_window");
+  } catch {
+    return null;
+  }
+}
+
 /** Toggles whether the floating pet window can accept OS focus (true only while typing in quick chat). */
 export async function setWindowFocusable(focusable: boolean): Promise<void> {
   if (!isTauriRuntime()) {
@@ -487,6 +532,9 @@ export const tauriBridge = {
   snapWindowToEdge,
   moveWindowBy,
   setRoamVelocity,
+  setWindowPerchEnabled,
+  detachWindowPerch,
+  tryPerchOnNearbyWindow,
   setWindowFocusable,
   setAlwaysOnTop,
   openSettingsWindow,

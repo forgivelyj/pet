@@ -162,6 +162,8 @@ export interface PetAppSettings {
   voice?: PetVoiceSettings;
   /** Whether the pet autonomously strolls across the desktop when calm and idle. */
   roamingEnabled?: boolean;
+  /** Whether the pet can perch onto nearby application window titlebars (Phase 4). */
+  windowPerchEnabled?: boolean;
 }
 
 export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
@@ -171,6 +173,7 @@ export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
   llmModel: "gpt-4o-mini",
   voice: { ...DEFAULT_VOICE_SETTINGS },
   roamingEnabled: true,
+  windowPerchEnabled: true,
 };
 
 const SETTINGS_STORAGE_KEY = "ai_desktop_pet_settings_v1";
@@ -271,6 +274,10 @@ export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
       roamingEnabled:
         typeof parsed.roamingEnabled === "boolean"
           ? parsed.roamingEnabled
+          : true,
+      windowPerchEnabled:
+        typeof parsed.windowPerchEnabled === "boolean"
+          ? parsed.windowPerchEnabled
           : true,
     };
   } catch {

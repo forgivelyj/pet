@@ -34,6 +34,7 @@ import {
 } from "./animations";
 import {
   TAIL_PIVOT_NORM,
+  getCowCatPerchSprite,
   getCowCatSprite,
   getCowCatTailSprite,
   getCowCatWalkSprite,
@@ -68,6 +69,8 @@ export interface PetCanvasProps {
   isDragging?: boolean;
   /** True while the pet is autonomously strolling across the desktop (Phase 2). */
   isWalking?: boolean;
+  /** True while the pet is cozily perched on top of an application window (Phase 4). */
+  isPerched?: boolean;
   /** Horizontal facing direction (`1` = default right, `-1` = mirrored left). */
   facingDir?: -1 | 1;
   /** Continuous walk gait phase in radians (Phase 2 + Phase 3). */
@@ -1490,6 +1493,7 @@ export function PetCanvas({
   isStreaming = false,
   isDragging = false,
   isWalking = false,
+  isPerched = false,
   facingDir = 1,
   walkPhaseRad = 0,
   feedTriggerKey = 0,
@@ -1517,6 +1521,7 @@ export function PetCanvas({
     isStreaming,
     isDragging,
     isWalking,
+    isPerched,
     facingDir,
     walkPhaseRad,
   });
@@ -1526,6 +1531,7 @@ export function PetCanvas({
     isStreaming,
     isDragging,
     isWalking,
+    isPerched,
     facingDir,
     walkPhaseRad,
   };
@@ -1788,13 +1794,24 @@ export function PetCanvas({
           : frame.emotion;
       const walkFrameIndex = Math.floor((opts.walkPhaseRad / (Math.PI * 2)) * 4);
       const walkSprite = opts.isWalking ? getCowCatWalkSprite(walkFrameIndex) : null;
+      const perchSprite =
+        !walkSprite &&
+        opts.isPerched &&
+        !opts.isDragging &&
+        effectiveEmotion === "idle"
+          ? getCowCatPerchSprite()
+          : null;
       const usingWalkSprite = walkSprite !== null;
-      const nextSprite = walkSprite ?? getCowCatSprite(effectiveEmotion, isBlinking);
+      const usingPerchSprite = perchSprite !== null;
+      const nextSprite =
+        walkSprite ?? perchSprite ?? getCowCatSprite(effectiveEmotion, isBlinking);
 
       if (nextSprite && nextSprite !== activeSprite) {
         const isBlinkOrWalkSwap =
           usingWalkSprite ||
-          (activeEmotion === "idle" && effectiveEmotion === "idle");
+          (activeEmotion === "idle" &&
+            effectiveEmotion === "idle" &&
+            !usingPerchSprite);
         if (isBlinkOrWalkSwap || !activeSprite) {
           prevSprite = null;
           activeSprite = nextSprite;
@@ -1829,7 +1846,8 @@ export function PetCanvas({
         idleTiltRad,
         sprite: nextSprite,
         prevSprite,
-        tailSprite: usingWalkSprite ? null : getCowCatTailSprite(),
+        tailSprite:
+          usingWalkSprite || usingPerchSprite ? null : getCowCatTailSprite(),
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,
@@ -2147,6 +2165,7 @@ export function PetCanvas({
         data-dnd={dndMode ? "true" : "false"}
         data-connected={connected ? "true" : "false"}
         data-walking={isWalking ? "true" : "false"}
+        data-perched={isPerched ? "true" : "false"}
         data-facing={facingDir < 0 ? "left" : "right"}
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}

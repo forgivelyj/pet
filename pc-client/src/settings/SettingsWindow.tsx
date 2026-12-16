@@ -99,6 +99,9 @@ export function SettingsWindow({
   const [roamingEnabled, setRoamingEnabled] = useState(
     settings.roamingEnabled !== false,
   );
+  const [windowPerchEnabled, setWindowPerchEnabled] = useState(
+    settings.windowPerchEnabled !== false,
+  );
   const [showApiKey, setShowApiKey] = useState(false);
 
   const [systemVoices, setSystemVoices] = useState<SystemVoiceOption[]>(() =>
@@ -142,8 +145,9 @@ export function SettingsWindow({
       llmModel: llmModel.trim() || "gpt-4o-mini",
       voice: resolveVoiceSettings(voice),
       roamingEnabled,
+      windowPerchEnabled,
     }),
-    [llmApiKey, llmBaseUrl, llmModel, roamingEnabled, voice, wsUrl],
+    [llmApiKey, llmBaseUrl, llmModel, roamingEnabled, voice, windowPerchEnabled, wsUrl],
   );
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -603,6 +607,23 @@ export function SettingsWindow({
               </div>
               <p className="settings-note">
                 开启后，猫咪在安静待机时会每隔十余秒自主在桌面上左右散步、摇尾巴、遇到屏幕边缘自动转身；鼠标靠近、拖动、对话或免打扰时会自动停下。
+              </p>
+            </div>
+
+            <div className="settings-card">
+              <div className="settings-card__header">
+                <span className="settings-card__title">窗口边缘趴伏（桌面窗口交互）</span>
+                <label className="settings-switch">
+                  <input
+                    type="checkbox"
+                    checked={windowPerchEnabled}
+                    onChange={(e) => setWindowPerchEnabled(e.target.checked)}
+                  />
+                  <span>{windowPerchEnabled ? "已开启窗口趴伏" : "已关闭窗口趴伏"}</span>
+                </label>
+              </div>
+              <p className="settings-note">
+                开启后，把猫咪拖到任意非全屏应用窗口（浏览器、IDE、聊天窗等）顶部边缘附近松手，它会自动趴在窗口上沿陪伴你，并跟随窗口移动（自动避让右上角关闭按钮）。
               </p>
             </div>
 

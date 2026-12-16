@@ -35,6 +35,7 @@ import {
   type HitRect,
   type PlatformClickThroughLockPayload,
   type RoamEdgeHitPlatformPayload,
+  type WindowPerchChangedPayload,
   type UnlistenFn,
 } from "./platform/tauriBridge";
 import {
@@ -1474,7 +1475,59 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     interactionTick,
   ]);
 
-  // 6c. Phase 2 autonomous desktop roaming (native 60Hz smooth Rust movement + 4-frame walk cycle)
+  // 6c. Phase 4 Shimeji-style application window perching
+  const windowPerchEnabled = appSettings.windowPerchEnabled !== false;
+  const [isPerchedOnWindow, setIsPerchedOnWindow] = useState(false);
+
+  useEffect(() => {
+    void tauriBridge.setWindowPerchEnabled(windowPerchEnabled);
+    if (!windowPerchEnabled) {
+      setIsPerchedOnWindow(false);
+    }
+  }, [windowPerchEnabled]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+
+    void tauriBridge
+      .listenPlatformEvent<WindowPerchChangedPayload>(
+        PET_PLATFORM_EVENTS.WINDOW_PERCH_CHANGED,
+        (payload) => {
+          if (disposed || !payload) {
+            return;
+          }
+          const perched = Boolean(payload.perched);
+          setIsPerchedOnWindow(perched);
+          if (perched) {
+            const rawTitle = payload.window_title?.trim() ?? "";
+            const shortTitle =
+              rawTitle.length > 14 ? `${rawTitle.slice(0, 14)}…` : rawTitle;
+            emitPlayfulReaction(
+              "happy",
+              "bounce",
+              shortTitle
+                ? `趴在「${shortTitle}」上看你忙活喵~ 🐾`
+                : "找到舒服的窗口边缘趴好啦喵~ 🐾",
+            );
+          }
+        },
+      )
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [emitPlayfulReaction]);
+
+  // 6d. Phase 2 autonomous desktop roaming (native 60Hz smooth Rust movement + 4-frame walk cycle)
   const roamingEnabled = appSettings.roamingEnabled !== false;
   const roamStateRef = useRef<RoamState>(createInitialRoamState(8));
   const lastSentRoamVxRef = useRef(0);
@@ -1492,6 +1545,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const canRoamNow =
     roamingEnabled &&
+    !isPerchedOnWindow &&
     intentState.emotion === "idle" &&
     !petState.dnd_mode &&
     !intentState.isStreaming &&
@@ -1622,6 +1676,43 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       roamingEnabled: !roamingEnabled,
     });
   }, [appSettings, handleSaveAppSettings, roamingEnabled]);
+
+  const handleMenuTogglePerch = useCallback(() => {
+    setContextMenu(null);
+    const next = !windowPerchEnabled;
+    handleSaveAppSettings({
+      ...appSettings,
+      windowPerchEnabled: next,
+    });
+    if (!next) {
+      setIsPerchedOnWindow(false);
+    }
+  }, [appSettings, handleSaveAppSettings, windowPerchEnabled]);
+
+  const handleMenuPerchAction = useCallback(() => {
+    setContextMenu(null);
+    markUserInteraction();
+    if (isPerchedOnWindow) {
+      setIsPerchedOnWindow(false);
+      void tauriBridge.detachWindowPerch();
+      emitPlayfulReaction("happy", "bounce", "跳下来活动活动筋骨喵~ 🐾");
+      return;
+    }
+    if (!tauriBridge.isTauriRuntime()) {
+      setIsPerchedOnWindow(true);
+      emitPlayfulReaction("happy", "bounce", "找到舒服的窗口边缘趴好啦喵~ 🐾");
+      return;
+    }
+    void tauriBridge.tryPerchOnNearbyWindow().then((res) => {
+      if (!res?.perched) {
+        emitPlayfulReaction(
+          "listening",
+          "nod",
+          "附近没有可趴伏的窗口顶部，把我拖到任意非全屏窗口上沿试试喵~",
+        );
+      }
+    });
+  }, [emitPlayfulReaction, isPerchedOnWindow, markUserInteraction]);
 
   const handleMenuQuickChat = useCallback(() => {
     setContextMenu(null);
@@ -1920,6 +2011,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             isStreaming={intentState.isStreaming}
             isDragging={isDraggingPet}
             isWalking={roamUi.isWalking}
+            isPerched={isPerchedOnWindow}
             facingDir={roamUi.facing}
             walkPhaseRad={roamUi.walkPhaseRad}
             feedTriggerKey={feedTriggerKey}
@@ -2093,6 +2185,19 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           <button
             type="button"
             role="menuitem"
+            className="context-menu__item"
+            data-testid="menu-perch-action"
+            onClick={handleMenuPerchAction}
+          >
+            <span>{isPerchedOnWindow ? "从窗口跳下" : "趴到附近窗口"}</span>
+            <span className="context-menu__shortcut">
+              {isPerchedOnWindow ? "⬇️" : "🪟"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
             className={`context-menu__item${
               roamingEnabled ? " context-menu__item--active" : ""
             }`}
@@ -2102,6 +2207,21 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             <span>桌面自由漫步</span>
             <span className="context-menu__shortcut">
               {roamingEnabled ? "开" : "关"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              windowPerchEnabled ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-toggle-perch"
+            onClick={handleMenuTogglePerch}
+          >
+            <span>窗口边缘趴伏</span>
+            <span className="context-menu__shortcut">
+              {windowPerchEnabled ? "开" : "关"}
             </span>
           </button>
 

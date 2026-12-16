@@ -28,6 +28,7 @@ import walk0Url from "../assets/pet/walk_0.png";
 import walk1Url from "../assets/pet/walk_1.png";
 import walk2Url from "../assets/pet/walk_2.png";
 import walk3Url from "../assets/pet/walk_3.png";
+import perchUrl from "../assets/pet/perch.png";
 
 export type PetSpriteKey = Emotion | "blink";
 
@@ -44,6 +45,9 @@ export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
 };
 
 export const COW_CAT_TAIL_URL: string = tailUrl;
+
+/** Dedicated Phase 4 window-perching / lounging pose sprite (paws over ledge). */
+export const COW_CAT_PERCH_URL: string = perchUrl;
 
 /** 4-frame side-view walking cycle sprites (facing right; mirrored for walking left). */
 export const COW_CAT_WALK_URLS: readonly string[] = [
@@ -75,9 +79,10 @@ const spriteCache: Partial<Record<PetSpriteKey, HTMLImageElement>> = {};
 const bodyNoTailCache: Partial<Record<PetSpriteKey, HTMLCanvasElement>> = {};
 const walkFrameCache: HTMLImageElement[] = [];
 let tailSprite: HTMLImageElement | null = null;
+let perchSprite: HTMLImageElement | null = null;
 let preloaded = false;
 
-/** Preload all cow-cat PNG sprites (including layered tail and 4-frame walk cycle). */
+/** Preload all cow-cat PNG sprites (including layered tail, 4-frame walk cycle, and window-perch pose). */
 export function preloadCowCatSprites(): void {
   if (preloaded || typeof Image === "undefined") {
     return;
@@ -96,6 +101,11 @@ export function preloadCowCatSprites(): void {
   tail.src = COW_CAT_TAIL_URL;
   tailSprite = tail;
 
+  const perch = new Image();
+  perch.decoding = "async";
+  perch.src = COW_CAT_PERCH_URL;
+  perchSprite = perch;
+
   COW_CAT_WALK_URLS.forEach((url, idx) => {
     const img = new Image();
     img.decoding = "async";
@@ -106,6 +116,12 @@ export function preloadCowCatSprites(): void {
 
 function isSpriteReady(img: HTMLImageElement | undefined | null): img is HTMLImageElement {
   return Boolean(img && img.complete && img.naturalWidth > 0);
+}
+
+/** Returns the loaded window-perching lounging sprite (`perch.png`). */
+export function getCowCatPerchSprite(): HTMLImageElement | null {
+  preloadCowCatSprites();
+  return isSpriteReady(perchSprite) ? perchSprite : null;
 }
 
 /** Returns the loaded side-view walking sprite for the given cycle index (0..3). */

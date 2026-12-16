@@ -5,6 +5,7 @@ import {
   computeTailWagAngleRad,
 } from "../renderer/PetCanvas";
 import {
+  COW_CAT_PERCH_URL,
   COW_CAT_SPRITE_URLS,
   COW_CAT_TAIL_URL,
   COW_CAT_WALK_URLS,
@@ -102,8 +103,10 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     expect(paused.state.remainingSec).toBeGreaterThanOrEqual(6);
   });
 
-  it("registers isolated tail layer, 4-frame walk cycle, and computes bounded tail wag angles", () => {
+  it("registers isolated tail layer, 4-frame walk cycle, perch sprite, and bounded tail wag angles", () => {
     expect(COW_CAT_TAIL_URL).toBeTruthy();
+    expect(COW_CAT_PERCH_URL).toBeTruthy();
+    expect(COW_CAT_PERCH_URL).not.toBe(COW_CAT_SPRITE_URLS.idle);
     expect(COW_CAT_WALK_URLS).toHaveLength(4);
     expect(new Set(COW_CAT_WALK_URLS).size).toBe(4);
     expect(TAIL_PIVOT_NORM.x).toBeGreaterThan(0.5);

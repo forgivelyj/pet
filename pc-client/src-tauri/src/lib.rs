@@ -12,6 +12,7 @@ use tauri::{
 
 pub mod env_monitor;
 pub mod tts;
+pub mod window_perch;
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SETTINGS_WINDOW_LABEL: &str = "settings";
@@ -25,6 +26,7 @@ const MENU_QUIT: &str = "quit";
 const EDGE_SNAP_THRESHOLD_PX: i32 = 36;
 const EDGE_SNAP_MARGIN_PX: i32 = 8;
 const HIT_RECT_PADDING_PX: f64 = 6.0;
+const WINDOW_PERCH_SNAP_DIST_LOGICAL: f64 = 72.0;
 
 /// Event emitted to the frontend whenever click-through lock is toggled from the system tray.
 pub const EVENT_CLICK_THROUGH_LOCK_CHANGED: &str = "pet://click_through_lock_changed";
@@ -38,6 +40,8 @@ pub const EVENT_FILES_DROPPED: &str = "pet://files_dropped";
 pub const EVENT_SETTINGS_UPDATED: &str = "pet://settings_updated";
 /// Event emitted when native 60Hz roaming bounces off a monitor edge.
 pub const EVENT_ROAM_EDGE_HIT: &str = "pet://roam_edge_hit";
+/// Event emitted when the pet perches onto or detaches from an application window.
+pub const EVENT_WINDOW_PERCH_CHANGED: &str = "pet://window_perch_changed";
 
 /// Managed state tracking whether the user locked click-through mode via the system tray.
 #[derive(Default)]
@@ -150,6 +154,50 @@ impl OverlayInteractionState {
 
     pub fn get_roam_vx(&self) -> f64 {
         self.roam_vx.lock().map(|g| *g).unwrap_or(0.0)
+    }
+}
+
+/// Managed state for Phase 4 Shimeji-style application window perching.
+pub struct WindowPerchState {
+    enabled: AtomicBool,
+    active: Mutex<Option<window_perch::PerchTarget>>,
+}
+
+impl Default for WindowPerchState {
+    fn default() -> Self {
+        Self {
+            enabled: AtomicBool::new(true),
+            active: Mutex::new(None),
+        }
+    }
+}
+
+impl WindowPerchState {
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::SeqCst)
+    }
+
+    pub fn set_active(&self, target: Option<window_perch::PerchTarget>) {
+        if let Ok(mut guard) = self.active.lock() {
+            *guard = target;
+        }
+    }
+
+    pub fn get_active(&self) -> Option<window_perch::PerchTarget> {
+        self.active.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn clear_active(&self) -> bool {
+        if let Ok(mut guard) = self.active.lock() {
+            let was_perched = guard.is_some();
+            *guard = None;
+            return was_perched;
+        }
+        false
     }
 }
 
@@ -322,9 +370,20 @@ fn update_hit_rects(
 /// Begin an OS-native drag of the frameless floating pet window.
 #[tauri::command]
 fn start_window_drag(
+    app: AppHandle,
     window: Window,
     interaction_state: State<'_, OverlayInteractionState>,
+    perch_state: State<'_, WindowPerchState>,
 ) -> Result<(), String> {
+    if perch_state.clear_active() {
+        let _ = app.emit(
+            EVENT_WINDOW_PERCH_CHANGED,
+            window_perch::WindowPerchChangedPayload {
+                perched: false,
+                window_title: None,
+            },
+        );
+    }
     interaction_state.set_drag_active(true);
     let _ = window.set_ignore_cursor_events(false);
     window
@@ -552,6 +611,179 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
     });
 }
 
+fn try_snap_perch_to_nearby_window(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    perch_state: &WindowPerchState,
+    interaction: &OverlayInteractionState,
+) -> Option<window_perch::WindowPerchChangedPayload> {
+    if !perch_state.is_enabled() {
+        return None;
+    }
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return None;
+    };
+    let Ok(pos) = window.outer_position() else {
+        return None;
+    };
+    let Ok(size) = window.outer_size() else {
+        return None;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let max_snap_px = (WINDOW_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+
+    let windows = window_perch::list_visible_app_windows(std::process::id());
+    let target = window_perch::find_best_perch_target(
+        pos.x,
+        pos.y,
+        size.width as i32,
+        size.height as i32,
+        mon_pos.x,
+        mon_pos.y,
+        mon_size.width as i32,
+        mon_size.height as i32,
+        scale,
+        &windows,
+        max_snap_px,
+    )?;
+
+    interaction.set_roam_vx(0.0);
+    let _ = window.set_position(PhysicalPosition::new(target.perch_x, target.perch_y));
+    let payload = window_perch::WindowPerchChangedPayload {
+        perched: true,
+        window_title: Some(target.window_title.clone()),
+    };
+    perch_state.set_active(Some(target));
+    let _ = app.emit(EVENT_WINDOW_PERCH_CHANGED, payload.clone());
+    Some(payload)
+}
+
+/// Enable or disable Phase 4 Shimeji-style window perching.
+#[tauri::command]
+fn set_window_perch_enabled(
+    app: AppHandle,
+    perch_state: State<'_, WindowPerchState>,
+    enabled: bool,
+) -> Result<(), String> {
+    perch_state.set_enabled(enabled);
+    if !enabled && perch_state.clear_active() {
+        let _ = app.emit(
+            EVENT_WINDOW_PERCH_CHANGED,
+            window_perch::WindowPerchChangedPayload {
+                perched: false,
+                window_title: None,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Detach the pet from any currently perched application window.
+#[tauri::command]
+fn detach_window_perch(
+    app: AppHandle,
+    perch_state: State<'_, WindowPerchState>,
+) -> Result<(), String> {
+    if perch_state.clear_active() {
+        let _ = app.emit(
+            EVENT_WINDOW_PERCH_CHANGED,
+            window_perch::WindowPerchChangedPayload {
+                perched: false,
+                window_title: None,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Attempt to perch the pet onto the closest eligible OS application window edge.
+#[tauri::command]
+fn try_perch_on_nearby_window(
+    app: AppHandle,
+    perch_state: State<'_, WindowPerchState>,
+    interaction_state: State<'_, OverlayInteractionState>,
+) -> Result<window_perch::WindowPerchChangedPayload, String> {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        if let Some(payload) =
+            try_snap_perch_to_nearby_window(&app, &window, &perch_state, &interaction_state)
+        {
+            return Ok(payload);
+        }
+    }
+    Ok(window_perch::WindowPerchChangedPayload {
+        perched: false,
+        window_title: None,
+    })
+}
+
+/// Lightweight 200ms tracker that keeps a perched pet anchored to its target
+/// window when the user moves/resizes it, and gracefully detaches if closed/minimized.
+fn spawn_window_perch_tracker(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(200));
+
+        let perch_state = app.state::<WindowPerchState>();
+        let Some(active) = perch_state.get_active() else {
+            continue;
+        };
+        let interaction = app.state::<OverlayInteractionState>();
+        if interaction.is_drag_active() || !perch_state.is_enabled() {
+            continue;
+        }
+        let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+            continue;
+        };
+        if !window.is_visible().unwrap_or(false) {
+            continue;
+        }
+        let Ok(Some(monitor)) = window.current_monitor() else {
+            continue;
+        };
+        let Ok(size) = window.outer_size() else {
+            continue;
+        };
+        let Ok(cur_pos) = window.outer_position() else {
+            continue;
+        };
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+
+        let windows = window_perch::list_visible_app_windows(std::process::id());
+        match window_perch::compute_perch_follow_position(
+            active.window_id,
+            active.offset_x,
+            size.width as i32,
+            size.height as i32,
+            mon_pos.x,
+            mon_pos.y,
+            mon_size.width as i32,
+            mon_size.height as i32,
+            scale,
+            &windows,
+        ) {
+            Some((nx, ny)) => {
+                if nx != cur_pos.x || ny != cur_pos.y {
+                    let _ = window.set_position(PhysicalPosition::new(nx, ny));
+                }
+            }
+            None => {
+                if perch_state.clear_active() {
+                    let _ = app.emit(
+                        EVENT_WINDOW_PERCH_CHANGED,
+                        window_perch::WindowPerchChangedPayload {
+                            perched: false,
+                            window_title: None,
+                        },
+                    );
+                }
+            }
+        }
+    });
+}
+
 /// Toggle whether the floating pet window can take OS keyboard focus.
 ///
 /// Kept `false` by default (Windows `WS_EX_NOACTIVATE`) so hovering or clicking
@@ -732,7 +964,17 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
                                 interaction.set_drag_active(false);
                                 last_move_time = None;
                                 shake.reset();
-                                snap_webview_window_to_edge(&window);
+                                let perch_state = app.state::<WindowPerchState>();
+                                if try_snap_perch_to_nearby_window(
+                                    &app,
+                                    &window,
+                                    &perch_state,
+                                    &interaction,
+                                )
+                                .is_none()
+                                {
+                                    snap_webview_window_to_edge(&window);
+                                }
                                 let _ = app.emit(EVENT_WINDOW_DRAG_ENDED, ());
                             }
                         }
@@ -958,6 +1200,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(ClickThroughLockState::default())
         .manage(OverlayInteractionState::default())
+        .manage(WindowPerchState::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
@@ -968,6 +1211,7 @@ pub fn run() {
             env_monitor::spawn_env_monitor(app.handle().clone());
             spawn_overlay_interaction_poller(app.handle().clone());
             spawn_smooth_roam_mover(app.handle().clone());
+            spawn_window_perch_tracker(app.handle().clone());
 
             // Forward native OS file drops on the pet window to the frontend
             // and keep the floating pet non-focus-stealing (WS_EX_NOACTIVATE on Windows) by default.
@@ -1000,6 +1244,9 @@ pub fn run() {
             snap_window_to_edge,
             move_window_by,
             set_roam_velocity,
+            set_window_perch_enabled,
+            detach_window_perch,
+            try_perch_on_nearby_window,
             set_window_focusable,
             set_always_on_top,
             open_settings_window,
