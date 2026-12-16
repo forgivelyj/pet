@@ -1,0 +1,84 @@
+name: Build ESP32-S3 Firmware (PlatformIO)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feat/ai-desktop-pet
+    paths:
+      - "esp32-client/**"
+      - ".github/workflows/build-esp32.yml"
+    tags:
+      - "v*"
+
+concurrency:
+  group: build-esp32-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-tests:
+    name: C++17 Core Logic Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile and run native C++17 tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror \
+            -Iesp32-client/lib/pet_core_logic \
+            esp32-client/lib/pet_core_logic/*.cpp \
+            esp32-client/test/test_native/test_pet_logic.cpp \
+            -o /tmp/test_esp32_logic
+          /tmp/test_esp32_logic
+
+  build-firmware:
+    name: Build ESP32-S3 (${{ matrix.env }})
+    needs: native-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env:
+          - esp32s3_st7789
+          - esp32s3_oled
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: pio-${{ runner.os }}-${{ hashFiles('esp32-client/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO CLI
+        run: pip install -U platformio
+
+      - name: Build ESP32-S3 firmware (${{ matrix.env }})
+        working-directory: esp32-client
+        run: pio run -e ${{ matrix.env }}
+
+      - name: Upload flashable firmware binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-pet-${{ matrix.env }}
+          path: |
+            esp32-client/.pio/build/${{ matrix.env }}/firmware.bin
+            esp32-client/.pio/build/${{ matrix.env }}/bootloader.bin
+            esp32-client/.pio/build/${{ matrix.env }}/partitions.bin
+          if-no-files-found: error
+          retention-days: 14

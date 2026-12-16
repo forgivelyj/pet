@@ -17,11 +17,15 @@
 #include "pet_animation.h"
 #include "pet_config.h"
 #include "pet_protocol.h"
+#include "pet_runtime_config.h"
 #include "servo_easing.h"
+#include "wifi_portal.h"
 
 namespace {
 
 WebSocketsClient g_ws;
+pet::WifiProvisioningPortal g_portal;
+pet::RuntimeConfig g_cfg;
 pet::PetAnimationEngine g_anim(pet::Emotion::Idle);
 pet::ServoEasingPlanner g_servo_planner;
 pet::AudioI2sEngine g_audio;
@@ -69,7 +73,7 @@ void on_ws_event(WStype_t type, uint8_t* payload, size_t length) {
       g_ws_connected = true;
       g_last_ping_ms = millis();
       send_text(pet::build_hello_frame(
-          PET_DEVICE_ID, PET_HAS_SCREEN, PET_SERVO_DOF, "pcm_16k"));
+          g_cfg.device_id, PET_HAS_SCREEN, PET_SERVO_DOF, "pcm_16k"));
       break;
     }
 
@@ -221,18 +225,22 @@ void setup() {
     Serial.println("[AUDIO] I2S init failed (check wiring)");
   }
 
-  // Connect Wi-Fi
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(PET_WIFI_SSID, PET_WIFI_PASSWORD);
-  Serial.printf("[WIFI] Connecting to %s", PET_WIFI_SSID);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(300);
-    Serial.print(".");
-  }
-  Serial.printf("\n[WIFI] Connected! IP=%s\n", WiFi.localIP().toString().c_str());
+  // Connect Wi-Fi via NVS config or launch AP Captive Portal (`AI-Pet-Setup-XXXX`)
+  g_anim.set_emotion(pet::Emotion::Thinking);
+  g_portal.ensure_wifi_connected(g_cfg, []() {
+    const unsigned long now = millis();
+    if (g_display && now - g_last_frame_ms >= 40) {
+      g_last_frame_ms = now;
+      g_display->render(g_anim.step(0.04f), false, false);
+    }
+  });
+  g_anim.set_emotion(pet::Emotion::Idle);
 
   // Connect single full-duplex WebSocket to pet-core
-  g_ws.begin(PET_CORE_HOST, PET_CORE_PORT, PET_CORE_WS_PATH);
+  Serial.printf("[WS] Connecting to ws://%s:%u%s (device=%s)\n",
+                g_cfg.core_host.c_str(), g_cfg.core_port, PET_CORE_WS_PATH,
+                g_cfg.device_id.c_str());
+  g_ws.begin(g_cfg.core_host.c_str(), g_cfg.core_port, PET_CORE_WS_PATH);
   g_ws.onEvent(on_ws_event);
   g_ws.setReconnectInterval(3000);
 

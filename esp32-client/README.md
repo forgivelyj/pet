@@ -60,7 +60,7 @@ esp32-client/
 
 ---
 
-## 4. 编译、烧录与联调步骤
+## 4. 编译、烧录与手机热点配网
 
 ### 第一步：启动局域网 `pet-core` 后端
 确保电脑与 ESP32-S3 在同一局域网，并用 `0.0.0.0` 监听（允许局域网设备接入）：
@@ -68,20 +68,25 @@ esp32-client/
 cd pet-core
 uv run uvicorn app.main:app --host 0.0.0.0 --port 8765
 ```
-查看电脑局域网 IP（Windows `ipconfig` / macOS `ifconfig` / Linux `ip addr`），填入 `esp32-client/include/pet_config.h` 的 `PET_CORE_HOST`，同时填好 `PET_WIFI_SSID` 和 `PET_WIFI_PASSWORD`。
+查看电脑局域网 IP（Windows `ipconfig` / macOS `ifconfig` / Linux `ip addr`）。
 
-### 第二步：编译并烧录固件（VS Code PlatformIO 或 CLI）
+### 第二步：刷入通用固件（二选一，免改源码）
+- **方式 A（推荐，直接下载 CI 编译好的 `.bin`）**：进入 GitHub Actions → `Build ESP32-S3 Firmware (PlatformIO)`，下载 `esp32-pet-esp32s3_st7789`（彩屏）或 `esp32-pet-esp32s3_oled`（OLED），用 `esptool` 或浏览器 ESP Web Tools 刷入。
+- **方式 B（本地 PlatformIO 编译烧录）**：
 ```bash
 cd esp32-client
-
-# 方式 A：使用 ST7789 SPI 彩屏
 pio run -e esp32s3_st7789 -t upload && pio device monitor
-
-# 方式 B：使用 SSD1306 I2C OLED
+# 或 OLED 屏幕：
 pio run -e esp32s3_oled -t upload && pio device monitor
 ```
 
-### 第三步：免硬件运行本机 C++ 单元测试
+### 第三步：手机热点网页配网（无需重编译）
+1. 首次开机（或 Wi-Fi 15 秒连不上）时，ESP32-S3 会自动开启开放热点 **`AI-Pet-Setup-XXXX`**。
+2. 用手机连接该热点，系统会自动弹出配网页面（如未弹出请浏览器访问 `http://192.168.4.1/`）。
+3. 填入 **2.4GHz Wi-Fi 名称/密码** 和 **电脑局域网 IP（端口 `8765`）**，点「保存并重启连接」即可写入 NVS 闪存持久化，以后开机自动直连 `pet-core`！
+4. **重新配网**：开机时按住板载 `BOOT` 键（`GPIO 0`）3 秒即可强制重新进入热点配网模式。
+
+### 第四步：免硬件运行本机 C++ 单元测试
 ```bash
 # 使用 PlatformIO native 环境
 pio test -e native

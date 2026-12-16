@@ -8,6 +8,7 @@
 #include "audio_ring_buffer.h"
 #include "pet_animation.h"
 #include "pet_protocol.h"
+#include "pet_runtime_config.h"
 #include "servo_easing.h"
 
 using namespace pet;
@@ -169,6 +170,33 @@ void test_audio_ring_buffer_and_rms() {
   std::cout << "[PASS] test_audio_ring_buffer_and_rms\n";
 }
 
+void test_runtime_config_and_portal_form() {
+  RuntimeConfig cfg;
+  cfg.wifi_ssid = "YOUR_WIFI_SSID";
+  assert(!is_provisioned(cfg));
+
+  assert(url_decode("My+Home%20WiFi%21") == "My Home WiFi!");
+
+  // Valid form with Chinese UTF-8 SSID, password with space, custom host/port/id
+  const std::string form =
+      "ssid=%E6%88%91%E7%9A%84WiFi&pass=pass+123%23&host=192.168.31.88&port=8765&device_id=desk_robot_02";
+  assert(parse_provisioning_form(form, cfg));
+  assert(is_provisioned(cfg));
+  assert(cfg.wifi_ssid == "我的WiFi");
+  assert(cfg.wifi_password == "pass 123#");
+  assert(cfg.core_host == "192.168.31.88");
+  assert(cfg.core_port == 8765);
+  assert(cfg.device_id == "desk_robot_02");
+
+  // Missing required host should fail without mutating valid config
+  RuntimeConfig before = cfg;
+  assert(!parse_provisioning_form("ssid=OnlySsid&pass=123", cfg));
+  assert(cfg.wifi_ssid == before.wifi_ssid);
+  assert(cfg.core_host == before.core_host);
+
+  std::cout << "[PASS] test_runtime_config_and_portal_form\n";
+}
+
 }  // namespace
 
 int main() {
@@ -176,6 +204,7 @@ int main() {
   test_animation_all_emotions_and_actions();
   test_servo_cubic_easing_and_safety_limits();
   test_audio_ring_buffer_and_rms();
-  std::cout << "All 4 ESP32 C++17 native unit tests passed!\n";
+  test_runtime_config_and_portal_form();
+  std::cout << "All 5 ESP32 C++17 native unit tests passed!\n";
   return 0;
 }
