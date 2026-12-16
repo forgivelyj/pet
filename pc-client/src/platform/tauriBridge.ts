@@ -21,6 +21,7 @@ export const PET_PLATFORM_EVENTS = {
   WINDOW_DRAG_ENDED: "pet://window_drag_ended",
   FILES_DROPPED: "pet://files_dropped",
   SETTINGS_UPDATED: "pet://settings_updated",
+  ROAM_EDGE_HIT: "pet://roam_edge_hit",
 } as const;
 
 export type PetPlatformEventName =
@@ -447,6 +448,23 @@ export async function moveWindowBy(
   }
 }
 
+export interface RoamEdgeHitPlatformPayload {
+  facing: number;
+}
+
+/** Sets the native 60Hz Rust horizontal roaming velocity (logical px/s, 0 = stopped). */
+export async function setRoamVelocity(vx: number): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("set_roam_velocity", { vx });
+  } catch {
+    // ignore
+  }
+}
+
 /** Toggles whether the floating pet window can accept OS focus (true only while typing in quick chat). */
 export async function setWindowFocusable(focusable: boolean): Promise<void> {
   if (!isTauriRuntime()) {
@@ -468,6 +486,7 @@ export const tauriBridge = {
   startWindowDrag,
   snapWindowToEdge,
   moveWindowBy,
+  setRoamVelocity,
   setWindowFocusable,
   setAlwaysOnTop,
   openSettingsWindow,

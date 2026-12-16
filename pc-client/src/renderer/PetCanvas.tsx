@@ -36,6 +36,7 @@ import {
   TAIL_PIVOT_NORM,
   getCowCatSprite,
   getCowCatTailSprite,
+  getCowCatWalkSprite,
   preloadCowCatSprites,
 } from "./petSprites";
 
@@ -925,18 +926,12 @@ function drawPetFrame(
   const g = computePetGeometry(width, height);
   const { body, palette } = frame;
 
-  // Walking gait kinematics (Phase 2 + Phase 3)
+  // Smooth subtle stride lift complementing the 4-frame side-view leg walk cycle
   const walkStep = options.isWalking ? Math.abs(Math.sin(options.walkPhaseRad)) : 0;
-  const walkBobY = options.isWalking ? -walkStep * 5.2 : 0;
-  const walkRollRad = options.isWalking
-    ? Math.sin(options.walkPhaseRad) * 0.068
-    : 0;
-  const walkSquashX = options.isWalking
-    ? 1 + Math.cos(options.walkPhaseRad * 2) * 0.024
-    : 1;
-  const walkSquashY = options.isWalking
-    ? 1 - Math.cos(options.walkPhaseRad * 2) * 0.024
-    : 1;
+  const walkBobY = options.isWalking ? -walkStep * 1.8 : 0;
+  const walkRollRad = 0;
+  const walkSquashX = 1;
+  const walkSquashY = 1;
 
   // 1. Soft transparent ambient shadow underneath the companion
   const lift =
@@ -1067,8 +1062,8 @@ function drawPetFrame(
     if (bellSparkle > 0.08) {
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      const bellX = drawX + spriteSize * 0.5;
-      const bellY = drawY + spriteSize * 0.625;
+      const bellX = drawX + spriteSize * (options.isWalking && !options.tailSprite ? 0.655 : 0.5);
+      const bellY = drawY + spriteSize * (options.isWalking && !options.tailSprite ? 0.605 : 0.625);
       ctx.fillStyle = `rgba(255, 251, 235, ${clamp(bellSparkle * 0.85, 0, 0.9).toFixed(3)})`;
       drawFourPointStar(ctx, bellX + 1.5, bellY - 1.5, 4.2 * bellSparkle, 1.3 * bellSparkle);
     }
@@ -1791,12 +1786,16 @@ export function PetCanvas({
         opts.isDragging && frame.emotion !== "dizzy"
           ? "surprised"
           : frame.emotion;
-      const nextSprite = getCowCatSprite(effectiveEmotion, isBlinking);
+      const walkFrameIndex = Math.floor((opts.walkPhaseRad / (Math.PI * 2)) * 4);
+      const walkSprite = opts.isWalking ? getCowCatWalkSprite(walkFrameIndex) : null;
+      const usingWalkSprite = walkSprite !== null;
+      const nextSprite = walkSprite ?? getCowCatSprite(effectiveEmotion, isBlinking);
 
       if (nextSprite && nextSprite !== activeSprite) {
-        const isBlinkSwap =
-          activeEmotion === "idle" && effectiveEmotion === "idle";
-        if (isBlinkSwap || !activeSprite) {
+        const isBlinkOrWalkSwap =
+          usingWalkSprite ||
+          (activeEmotion === "idle" && effectiveEmotion === "idle");
+        if (isBlinkOrWalkSwap || !activeSprite) {
           prevSprite = null;
           activeSprite = nextSprite;
           blendProgress = 1;
@@ -1830,7 +1829,7 @@ export function PetCanvas({
         idleTiltRad,
         sprite: nextSprite,
         prevSprite,
-        tailSprite: getCowCatTailSprite(),
+        tailSprite: usingWalkSprite ? null : getCowCatTailSprite(),
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,

@@ -36,6 +36,8 @@ pub const EVENT_WINDOW_DRAG_ENDED: &str = "pet://window_drag_ended";
 pub const EVENT_FILES_DROPPED: &str = "pet://files_dropped";
 /// Event emitted when settings are saved in the settings window.
 pub const EVENT_SETTINGS_UPDATED: &str = "pet://settings_updated";
+/// Event emitted when native 60Hz roaming bounces off a monitor edge.
+pub const EVENT_ROAM_EDGE_HIT: &str = "pet://roam_edge_hit";
 
 /// Managed state tracking whether the user locked click-through mode via the system tray.
 #[derive(Default)]
@@ -88,10 +90,11 @@ impl HitRect {
     }
 }
 
-/// Managed state holding the latest interactive hit-test rectangles and drag flag.
+/// Managed state holding the latest interactive hit-test rectangles, drag flag, and roam velocity.
 pub struct OverlayInteractionState {
     rects: Mutex<Vec<HitRect>>,
     drag_active: AtomicBool,
+    roam_vx: Mutex<f64>,
 }
 
 impl Default for OverlayInteractionState {
@@ -99,6 +102,7 @@ impl Default for OverlayInteractionState {
         Self {
             rects: Mutex::new(Vec::new()),
             drag_active: AtomicBool::new(false),
+            roam_vx: Mutex::new(0.0),
         }
     }
 }
@@ -125,10 +129,27 @@ impl OverlayInteractionState {
 
     pub fn set_drag_active(&self, active: bool) {
         self.drag_active.store(active, Ordering::SeqCst);
+        if active {
+            self.set_roam_vx(0.0);
+        }
     }
 
     pub fn is_drag_active(&self) -> bool {
         self.drag_active.load(Ordering::SeqCst)
+    }
+
+    pub fn set_roam_vx(&self, vx: f64) {
+        if let Ok(mut guard) = self.roam_vx.lock() {
+            *guard = if vx.is_finite() {
+                vx.clamp(-240.0, 240.0)
+            } else {
+                0.0
+            };
+        }
+    }
+
+    pub fn get_roam_vx(&self) -> f64 {
+        self.roam_vx.lock().map(|g| *g).unwrap_or(0.0)
     }
 }
 
@@ -429,6 +450,106 @@ fn move_window_by(
         hit_left_edge,
         hit_right_edge,
     })
+}
+
+#[derive(Clone, Serialize)]
+struct RoamEdgeHitPayload {
+    facing: i32,
+}
+
+/// Set the target horizontal desktop-roaming velocity (logical px/s, 0 = stopped).
+/// A native 60Hz Rust loop moves the window smoothly with sub-pixel accumulation
+/// and zero per-frame JS/IPC jitter.
+#[tauri::command]
+fn set_roam_velocity(
+    interaction_state: State<'_, OverlayInteractionState>,
+    vx: f64,
+) -> Result<(), String> {
+    if interaction_state.is_drag_active() {
+        interaction_state.set_roam_vx(0.0);
+    } else {
+        interaction_state.set_roam_vx(vx);
+    }
+    Ok(())
+}
+
+/// Spawns a smooth 60Hz native window-roaming thread (sleeps when velocity is 0).
+fn spawn_smooth_roam_mover(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_tick = Instant::now();
+        let mut accum_px: f64 = 0.0;
+
+        loop {
+            let interaction = app.state::<OverlayInteractionState>();
+            let vx = interaction.get_roam_vx();
+
+            if vx.abs() < 0.1 || interaction.is_drag_active() {
+                accum_px = 0.0;
+                std::thread::sleep(Duration::from_millis(32));
+                last_tick = Instant::now();
+                continue;
+            }
+
+            std::thread::sleep(Duration::from_millis(16));
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+            last_tick = now;
+
+            let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                continue;
+            };
+            if !window.is_visible().unwrap_or(false) {
+                continue;
+            }
+            let Ok(Some(monitor)) = window.current_monitor() else {
+                continue;
+            };
+            let Ok(pos) = window.outer_position() else {
+                continue;
+            };
+            let Ok(size) = window.outer_size() else {
+                continue;
+            };
+
+            let scale = window.scale_factor().unwrap_or(1.0);
+            accum_px += vx * scale * dt;
+            let step_px = accum_px.trunc() as i32;
+            if step_px == 0 {
+                continue;
+            }
+            accum_px -= step_px as f64;
+
+            let margin = (EDGE_SNAP_MARGIN_PX as f64 * scale).round() as i32;
+            let mon_pos = monitor.position();
+            let mon_size = monitor.size();
+
+            let (nx, ny, hit_left, hit_right) = compute_clamped_roam_step(
+                pos.x,
+                pos.y,
+                step_px,
+                0,
+                size.width as i32,
+                size.height as i32,
+                mon_pos.x,
+                mon_pos.y,
+                mon_size.width as i32,
+                mon_size.height as i32,
+                margin,
+            );
+
+            if nx != pos.x || ny != pos.y {
+                let _ = window.set_position(PhysicalPosition::new(nx, ny));
+            }
+
+            if (hit_left && vx < 0.0) || (hit_right && vx > 0.0) {
+                let flipped = -vx;
+                interaction.set_roam_vx(flipped);
+                accum_px = 0.0;
+                let facing = if flipped > 0.0 { 1 } else { -1 };
+                let _ = app.emit(EVENT_ROAM_EDGE_HIT, RoamEdgeHitPayload { facing });
+            }
+        }
+    });
 }
 
 /// Toggle whether the floating pet window can take OS keyboard focus.
@@ -846,6 +967,7 @@ pub fn run() {
             setup_tray(app)?;
             env_monitor::spawn_env_monitor(app.handle().clone());
             spawn_overlay_interaction_poller(app.handle().clone());
+            spawn_smooth_roam_mover(app.handle().clone());
 
             // Forward native OS file drops on the pet window to the frontend
             // and keep the floating pet non-focus-stealing (WS_EX_NOACTIVATE on Windows) by default.
@@ -877,6 +999,7 @@ pub fn run() {
             start_window_drag,
             snap_window_to_edge,
             move_window_by,
+            set_roam_velocity,
             set_window_focusable,
             set_always_on_top,
             open_settings_window,

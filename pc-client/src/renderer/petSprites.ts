@@ -24,6 +24,10 @@ import dizzyUrl from "../assets/pet/dizzy.png";
 import surprisedUrl from "../assets/pet/surprised.png";
 import shyUrl from "../assets/pet/shy.png";
 import tailUrl from "../assets/pet/tail.png";
+import walk0Url from "../assets/pet/walk_0.png";
+import walk1Url from "../assets/pet/walk_1.png";
+import walk2Url from "../assets/pet/walk_2.png";
+import walk3Url from "../assets/pet/walk_3.png";
 
 export type PetSpriteKey = Emotion | "blink";
 
@@ -40,6 +44,14 @@ export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
 };
 
 export const COW_CAT_TAIL_URL: string = tailUrl;
+
+/** 4-frame side-view walking cycle sprites (facing right; mirrored for walking left). */
+export const COW_CAT_WALK_URLS: readonly string[] = [
+  walk0Url,
+  walk1Url,
+  walk2Url,
+  walk3Url,
+];
 
 /** Normalized pivot point of the tail root inside the 384x384 sprite canvas. */
 export const TAIL_PIVOT_NORM = {
@@ -61,10 +73,11 @@ export const TAIL_CUT_POLYGON_NORM: ReadonlyArray<readonly [number, number]> = [
 
 const spriteCache: Partial<Record<PetSpriteKey, HTMLImageElement>> = {};
 const bodyNoTailCache: Partial<Record<PetSpriteKey, HTMLCanvasElement>> = {};
+const walkFrameCache: HTMLImageElement[] = [];
 let tailSprite: HTMLImageElement | null = null;
 let preloaded = false;
 
-/** Preload all cow-cat PNG sprites (including layered tail) in browser/WebView environments. */
+/** Preload all cow-cat PNG sprites (including layered tail and 4-frame walk cycle). */
 export function preloadCowCatSprites(): void {
   if (preloaded || typeof Image === "undefined") {
     return;
@@ -82,10 +95,29 @@ export function preloadCowCatSprites(): void {
   tail.decoding = "async";
   tail.src = COW_CAT_TAIL_URL;
   tailSprite = tail;
+
+  COW_CAT_WALK_URLS.forEach((url, idx) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+    walkFrameCache[idx] = img;
+  });
 }
 
 function isSpriteReady(img: HTMLImageElement | undefined | null): img is HTMLImageElement {
   return Boolean(img && img.complete && img.naturalWidth > 0);
+}
+
+/** Returns the loaded side-view walking sprite for the given cycle index (0..3). */
+export function getCowCatWalkSprite(frameIndex: number): HTMLImageElement | null {
+  preloadCowCatSprites();
+  const count = COW_CAT_WALK_URLS.length;
+  if (count === 0) {
+    return null;
+  }
+  const idx = ((Math.floor(frameIndex) % count) + count) % count;
+  const img = walkFrameCache[idx];
+  return isSpriteReady(img) ? img : null;
 }
 
 function getOrBuildBodyWithoutTail(

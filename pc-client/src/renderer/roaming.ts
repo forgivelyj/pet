@@ -20,7 +20,7 @@ export interface RoamState {
   walkPhaseRad: number;
 }
 
-export const DEFAULT_ROAM_SPEED_PX_SEC = 46;
+export const DEFAULT_ROAM_SPEED_PX_SEC = 56;
 const MIN_REST_SEC = 12;
 const MAX_REST_SEC = 24;
 const MIN_WALK_SEC = 3.2;
@@ -85,7 +85,7 @@ export function stepRoamState(
   // Walking mode
   const remainingSec = prev.remainingSec - safeDt;
   const deltaX = prev.facing * prev.speedPxPerSec * safeDt;
-  const walkPhaseRad = prev.walkPhaseRad + safeDt * 8.8;
+  const walkPhaseRad = prev.walkPhaseRad + safeDt * 11.2;
 
   if (remainingSec <= 0) {
     const restSec = MIN_REST_SEC + rng() * (MAX_REST_SEC - MIN_REST_SEC);

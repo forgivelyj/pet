@@ -34,6 +34,7 @@ import {
   type FilesDroppedPlatformPayload,
   type HitRect,
   type PlatformClickThroughLockPayload,
+  type RoamEdgeHitPlatformPayload,
   type UnlistenFn,
 } from "./platform/tauriBridge";
 import {
@@ -1473,11 +1474,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     interactionTick,
   ]);
 
-  // 6c. Phase 2 autonomous desktop roaming (strolls smoothly across screen when calm)
+  // 6c. Phase 2 autonomous desktop roaming (native 60Hz smooth Rust movement + 4-frame walk cycle)
   const roamingEnabled = appSettings.roamingEnabled !== false;
   const roamStateRef = useRef<RoamState>(createInitialRoamState(8));
-  const roamAccumDxRef = useRef(0);
-  const roamMovingInFlightRef = useRef(false);
+  const lastSentRoamVxRef = useRef(0);
   const [roamUi, setRoamUi] = useState<{
     isWalking: boolean;
     facing: -1 | 1;
@@ -1507,6 +1507,38 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   canRoamRef.current = canRoamNow;
 
   useEffect(() => {
+    let disposed = false;
+    let unlistenEdge: UnlistenFn | null = null;
+    if (tauriBridge.isTauriRuntime()) {
+      void tauriBridge
+        .listenPlatformEvent<RoamEdgeHitPlatformPayload>(
+          PET_PLATFORM_EVENTS.ROAM_EDGE_HIT,
+          (payload) => {
+            if (disposed || !payload) {
+              return;
+            }
+            const nextFacing: -1 | 1 = payload.facing < 0 ? -1 : 1;
+            roamStateRef.current = {
+              ...roamStateRef.current,
+              facing: nextFacing,
+            };
+            lastSentRoamVxRef.current =
+              nextFacing * roamStateRef.current.speedPxPerSec;
+            setRoamUi((prev) => ({
+              ...prev,
+              facing: nextFacing,
+            }));
+          },
+        )
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlistenEdge = fn;
+          }
+        });
+    }
+
     let lastMs = Date.now();
     const timer = window.setInterval(() => {
       const now = Date.now();
@@ -1520,27 +1552,12 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       );
       roamStateRef.current = next;
 
-      if (next.mode === "walking" && Math.abs(deltaX) > 0) {
+      if (next.mode === "walking") {
         if (tauriBridge.isTauriRuntime()) {
-          roamAccumDxRef.current += deltaX;
-          const stepPx = Math.trunc(roamAccumDxRef.current);
-          if (Math.abs(stepPx) >= 1 && !roamMovingInFlightRef.current) {
-            roamAccumDxRef.current -= stepPx;
-            roamMovingInFlightRef.current = true;
-            void tauriBridge
-              .moveWindowBy(stepPx, 0)
-              .then((res) => {
-                if (res && (res.hit_left_edge || res.hit_right_edge)) {
-                  roamStateRef.current = bounceRoamEdge(
-                    roamStateRef.current,
-                    res.hit_left_edge,
-                    res.hit_right_edge,
-                  );
-                }
-              })
-              .finally(() => {
-                roamMovingInFlightRef.current = false;
-              });
+          const targetVx = next.facing * next.speedPxPerSec;
+          if (lastSentRoamVxRef.current !== targetVx) {
+            lastSentRoamVxRef.current = targetVx;
+            void tauriBridge.setRoamVelocity(targetVx);
           }
           setRoamUi((prev) => ({
             ...prev,
@@ -1570,7 +1587,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           });
         }
       } else {
-        roamAccumDxRef.current = 0;
+        if (tauriBridge.isTauriRuntime() && lastSentRoamVxRef.current !== 0) {
+          lastSentRoamVxRef.current = 0;
+          void tauriBridge.setRoamVelocity(0);
+        }
         setRoamUi((prev) =>
           prev.isWalking || prev.walkPhaseRad !== 0
             ? {
@@ -1585,7 +1605,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     }, 33);
 
     return () => {
+      disposed = true;
+      unlistenEdge?.();
       window.clearInterval(timer);
+      if (tauriBridge.isTauriRuntime() && lastSentRoamVxRef.current !== 0) {
+        lastSentRoamVxRef.current = 0;
+        void tauriBridge.setRoamVelocity(0);
+      }
     };
   }, []);
 
