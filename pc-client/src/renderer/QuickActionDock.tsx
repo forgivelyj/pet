@@ -36,6 +36,8 @@ export interface QuickActionDockProps {
   onToggleDnd: () => void;
   isSleepy: boolean;
   onToggleSleep: () => void;
+  /** Feed the pet a fish treat for a playful animation & reaction. */
+  onFeedFish?: () => void;
   /** Open the full settings & debug panel. */
   onOpenPanel: () => void;
   /** Track dock hover so the dock stays visible while the cursor moves onto it. */
@@ -58,6 +60,7 @@ export function QuickActionDock({
   onToggleDnd,
   isSleepy,
   onToggleSleep,
+  onFeedFish,
   onOpenPanel,
   onHoverChange,
 }: QuickActionDockProps): ReactElement {
@@ -109,7 +112,12 @@ export function QuickActionDock({
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
     >
-      <div className="quick-dock__pill" role="toolbar" aria-label="快捷互动栏">
+      <div
+        className="quick-dock__pill"
+        role="toolbar"
+        aria-label="快捷互动栏"
+        data-pet-interactive={isShown ? "true" : "false"}
+      >
         <button
           type="button"
           className={`quick-dock__btn${isChatOpen ? " is-active" : ""}`}
@@ -154,6 +162,19 @@ export function QuickActionDock({
           </button>
         )}
 
+        {onFeedFish && (
+          <button
+            type="button"
+            className="quick-dock__btn"
+            onClick={onFeedFish}
+            title="投喂小鱼干"
+            aria-label="投喂小鱼干"
+            data-testid="quick-feed-btn"
+          >
+            🐟
+          </button>
+        )}
+
         <button
           type="button"
           className={`quick-dock__btn${dndMode ? " is-warning" : ""}`}
@@ -195,6 +216,7 @@ export function QuickActionDock({
           className="quick-chat-bar"
           onSubmit={handleSubmit}
           data-testid="quick-chat-bar"
+          data-pet-interactive="true"
         >
           <input
             ref={inputRef}

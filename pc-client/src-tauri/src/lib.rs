@@ -1,22 +1,40 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, Window,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, State, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 
 pub mod env_monitor;
 
 const MAIN_WINDOW_LABEL: &str = "main";
+const SETTINGS_WINDOW_LABEL: &str = "settings";
 const TRAY_ID: &str = "pet-main-tray";
 const MENU_TOGGLE_VISIBILITY: &str = "toggle_visibility";
+const MENU_OPEN_SETTINGS: &str = "open_settings";
+const MENU_RESET_POSITION: &str = "reset_position";
 const MENU_TOGGLE_CLICK_THROUGH_LOCK: &str = "toggle_click_through_lock";
 const MENU_QUIT: &str = "quit";
 
+const EDGE_SNAP_THRESHOLD_PX: i32 = 36;
+const EDGE_SNAP_MARGIN_PX: i32 = 8;
+const HIT_RECT_PADDING_PX: f64 = 6.0;
+
 /// Event emitted to the frontend whenever click-through lock is toggled from the system tray.
 pub const EVENT_CLICK_THROUGH_LOCK_CHANGED: &str = "pet://click_through_lock_changed";
+/// Event emitted when the user rapidly shakes the pet window while dragging.
+pub const EVENT_WINDOW_SHAKEN: &str = "pet://window_shaken";
+/// Event emitted when a native OS drag gesture finishes.
+pub const EVENT_WINDOW_DRAG_ENDED: &str = "pet://window_drag_ended";
+/// Event emitted when files are dropped onto the pet window.
+pub const EVENT_FILES_DROPPED: &str = "pet://files_dropped";
+/// Event emitted when settings are saved in the settings window.
+pub const EVENT_SETTINGS_UPDATED: &str = "pet://settings_updated";
 
 /// Managed state tracking whether the user locked click-through mode via the system tray.
 #[derive(Default)]
@@ -48,14 +66,174 @@ impl ClickThroughLockState {
     }
 }
 
+/// Interactive rectangle in logical window CSS coordinates reported by the frontend.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct HitRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl HitRect {
+    pub fn contains_point(&self, px: f64, py: f64, padding: f64) -> bool {
+        if self.width <= 0.0 || self.height <= 0.0 {
+            return false;
+        }
+        px >= self.x - padding
+            && px <= self.x + self.width + padding
+            && py >= self.y - padding
+            && py <= self.y + self.height + padding
+    }
+}
+
+/// Managed state holding the latest interactive hit-test rectangles and drag flag.
+pub struct OverlayInteractionState {
+    rects: Mutex<Vec<HitRect>>,
+    drag_active: AtomicBool,
+}
+
+impl Default for OverlayInteractionState {
+    fn default() -> Self {
+        Self {
+            rects: Mutex::new(Vec::new()),
+            drag_active: AtomicBool::new(false),
+        }
+    }
+}
+
+impl OverlayInteractionState {
+    pub fn set_rects(&self, rects: Vec<HitRect>) {
+        if let Ok(mut guard) = self.rects.lock() {
+            *guard = rects;
+        }
+    }
+
+    pub fn is_point_hit(&self, lx: f64, ly: f64) -> bool {
+        let Ok(guard) = self.rects.lock() else {
+            return true;
+        };
+        // If frontend hasn't reported rects yet, stay interactive so nothing deadlocks.
+        if guard.is_empty() {
+            return true;
+        }
+        guard
+            .iter()
+            .any(|rect| rect.contains_point(lx, ly, HIT_RECT_PADDING_PX))
+    }
+
+    pub fn set_drag_active(&self, active: bool) {
+        self.drag_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn is_drag_active(&self) -> bool {
+        self.drag_active.load(Ordering::SeqCst)
+    }
+}
+
+/// Pure horizontal shake detector for rapid left-right dragging gestures.
+#[derive(Default)]
+struct ShakeDetector {
+    last_x: Option<i32>,
+    last_dir: i32,
+    reversals: Vec<Instant>,
+    last_triggered: Option<Instant>,
+}
+
+impl ShakeDetector {
+    /// Records a window X coordinate sample; returns `true` when a shake gesture triggers.
+    fn record_x(&mut self, x: i32, now: Instant) -> bool {
+        let Some(prev_x) = self.last_x else {
+            self.last_x = Some(x);
+            return false;
+        };
+        let dx = x - prev_x;
+        self.last_x = Some(x);
+
+        if dx.abs() < 14 {
+            return false;
+        }
+        let dir = if dx > 0 { 1 } else { -1 };
+        if self.last_dir != 0 && dir != self.last_dir {
+            self.reversals.push(now);
+            self.reversals
+                .retain(|t| now.duration_since(*t) <= Duration::from_millis(750));
+            if self.reversals.len() >= 4 {
+                let cooldown_ok = self
+                    .last_triggered
+                    .map(|t| now.duration_since(t) >= Duration::from_millis(1600))
+                    .unwrap_or(true);
+                if cooldown_ok {
+                    self.last_triggered = Some(now);
+                    self.reversals.clear();
+                    self.last_dir = dir;
+                    return true;
+                }
+            }
+        }
+        self.last_dir = dir;
+        false
+    }
+
+    fn reset(&mut self) {
+        self.last_x = None;
+        self.last_dir = 0;
+        self.reversals.clear();
+    }
+}
+
+/// Pure edge-snap calculation in physical screen coordinates.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_edge_snap_position(
+    win_x: i32,
+    win_y: i32,
+    win_w: i32,
+    win_h: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+    threshold: i32,
+    margin: i32,
+) -> Option<(i32, i32)> {
+    let mut target_x = win_x;
+    let mut target_y = win_y;
+
+    let left_edge = mon_x + margin;
+    let right_edge = mon_x + mon_w - win_w - margin;
+    let top_edge = mon_y + margin;
+    let bottom_edge = mon_y + mon_h - win_h - margin;
+
+    if (win_x - left_edge).abs() <= threshold {
+        target_x = left_edge;
+    } else if (win_x - right_edge).abs() <= threshold {
+        target_x = right_edge;
+    }
+
+    if (win_y - top_edge).abs() <= threshold {
+        target_y = top_edge;
+    } else if (win_y - bottom_edge).abs() <= threshold {
+        target_y = bottom_edge;
+    }
+
+    if target_x != win_x || target_y != win_y {
+        Some((target_x, target_y))
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct ClickThroughLockPayload {
     locked: bool,
 }
 
+#[derive(Clone, Serialize)]
+struct FilesDroppedPayload {
+    files: Vec<String>,
+}
+
 /// Enable or disable OS-level cursor event pass-through on the floating pet window.
-///
-/// Respects the tray "Click-Through Lock" toggle so accidental clicks are blocked while locked.
 #[tauri::command]
 fn set_click_through(
     window: Window,
@@ -68,12 +246,64 @@ fn set_click_through(
         .map_err(|err| format!("set_ignore_cursor_events failed: {err}"))
 }
 
+/// Update the frontend's active interactive bounding boxes for Rust precision click-through.
+#[tauri::command]
+fn update_hit_rects(
+    interaction_state: State<'_, OverlayInteractionState>,
+    rects: Vec<HitRect>,
+) -> Result<(), String> {
+    interaction_state.set_rects(rects);
+    Ok(())
+}
+
 /// Begin an OS-native drag of the frameless floating pet window.
 #[tauri::command]
-fn start_window_drag(window: Window) -> Result<(), String> {
+fn start_window_drag(
+    window: Window,
+    interaction_state: State<'_, OverlayInteractionState>,
+) -> Result<(), String> {
+    interaction_state.set_drag_active(true);
+    let _ = window.set_ignore_cursor_events(false);
     window
         .start_dragging()
         .map_err(|err| format!("start_dragging failed: {err}"))
+}
+
+/// Snap the floating pet window to the nearest screen edge if within threshold.
+#[tauri::command]
+fn snap_window_to_edge(window: Window) -> Result<bool, String> {
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return Ok(false);
+    };
+    let Ok(pos) = window.outer_position() else {
+        return Ok(false);
+    };
+    let Ok(size) = window.outer_size() else {
+        return Ok(false);
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let threshold = (EDGE_SNAP_THRESHOLD_PX as f64 * scale).round() as i32;
+    let margin = (EDGE_SNAP_MARGIN_PX as f64 * scale).round() as i32;
+
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+
+    if let Some((nx, ny)) = compute_edge_snap_position(
+        pos.x,
+        pos.y,
+        size.width as i32,
+        size.height as i32,
+        mon_pos.x,
+        mon_pos.y,
+        mon_size.width as i32,
+        mon_size.height as i32,
+        threshold,
+        margin,
+    ) {
+        let _ = window.set_position(PhysicalPosition::new(nx, ny));
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Toggle whether the floating pet window stays pinned above other windows.
@@ -82,6 +312,103 @@ fn set_always_on_top(window: Window, always_on_top: bool) -> Result<(), String> 
     window
         .set_always_on_top(always_on_top)
         .map_err(|err| format!("set_always_on_top failed: {err}"))
+}
+
+/// Open or focus the independent Settings & Debug window so the main pet overlay stays compact.
+#[tauri::command]
+fn open_settings_window(app: AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(
+        &app,
+        SETTINGS_WINDOW_LABEL,
+        WebviewUrl::App("index.html?window=settings".into()),
+    )
+    .title("AI 桌面宠物 · 设置与调试")
+    .inner_size(440.0, 660.0)
+    .min_inner_size(380.0, 520.0)
+    .resizable(true)
+    .decorations(true)
+    .transparent(false)
+    .always_on_top(false)
+    .skip_taskbar(false)
+    .center()
+    .build()
+    .map_err(|err| format!("创建设置窗口失败: {err}"))?;
+
+    Ok(())
+}
+
+/// Close the independent Settings window if open.
+#[tauri::command]
+fn close_settings_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+/// Notify all windows (especially `main`) that settings in localStorage were updated.
+#[tauri::command]
+fn broadcast_settings_updated(app: AppHandle) -> Result<(), String> {
+    app.emit(EVENT_SETTINGS_UPDATED, ())
+        .map_err(|err| format!("broadcast settings failed: {err}"))
+}
+
+fn snap_webview_window_to_edge(window: &WebviewWindow) {
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return;
+    };
+    let Ok(pos) = window.outer_position() else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let threshold = (EDGE_SNAP_THRESHOLD_PX as f64 * scale).round() as i32;
+    let margin = (EDGE_SNAP_MARGIN_PX as f64 * scale).round() as i32;
+
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+
+    if let Some((nx, ny)) = compute_edge_snap_position(
+        pos.x,
+        pos.y,
+        size.width as i32,
+        size.height as i32,
+        mon_pos.x,
+        mon_pos.y,
+        mon_size.width as i32,
+        mon_size.height as i32,
+        threshold,
+        margin,
+    ) {
+        let _ = window.set_position(PhysicalPosition::new(nx, ny));
+    }
+}
+
+fn reset_main_window_position(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(280, 310));
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let margin = (32.0 * scale).round() as i32;
+        let x = mon_pos.x + mon_size.width as i32 - win_size.width as i32 - margin;
+        let y = mon_pos.y + mon_size.height as i32 - win_size.height as i32 - (margin * 2);
+        let _ = window.set_position(PhysicalPosition::new(x.max(mon_pos.x), y.max(mon_pos.y)));
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 fn toggle_main_window_visibility(app: &AppHandle) {
@@ -96,24 +423,119 @@ fn toggle_main_window_visibility(app: &AppHandle) {
     }
 }
 
+/// Spawns a lightweight 30ms OS-cursor poller for:
+/// 1. Precision transparent-area click-through (no deadlock when cursor re-enters pet).
+/// 2. Shake-to-dizzy detection & drag-end edge-snapping during native OS window drags.
+fn spawn_overlay_interaction_poller(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_ignore: Option<bool> = None;
+        let mut last_win_pos: Option<(i32, i32)> = None;
+        let mut last_move_time: Option<Instant> = None;
+        let mut drag_moved = false;
+        let mut shake = ShakeDetector::default();
+
+        loop {
+            std::thread::sleep(Duration::from_millis(30));
+
+            let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                continue;
+            };
+            if !window.is_visible().unwrap_or(false) {
+                continue;
+            }
+
+            let lock_state = app.state::<ClickThroughLockState>();
+            let locked = lock_state.is_locked().unwrap_or(false);
+            let interaction = app.state::<OverlayInteractionState>();
+
+            // Track window position for shake detection & drag-end snapping
+            if let Ok(pos) = window.outer_position() {
+                let now = Instant::now();
+                let current_xy = (pos.x, pos.y);
+                let moved = last_win_pos.map(|prev| prev != current_xy).unwrap_or(false);
+                last_win_pos = Some(current_xy);
+
+                if interaction.is_drag_active() || moved {
+                    if moved {
+                        drag_moved = true;
+                        last_move_time = Some(now);
+                        if shake.record_x(pos.x, now) {
+                            let _ = app.emit(EVENT_WINDOW_SHAKEN, ());
+                        }
+                    } else if drag_moved {
+                        if let Some(t) = last_move_time {
+                            if now.duration_since(t) >= Duration::from_millis(190) {
+                                drag_moved = false;
+                                interaction.set_drag_active(false);
+                                shake.reset();
+                                snap_webview_window_to_edge(&window);
+                                let _ = app.emit(EVENT_WINDOW_DRAG_ENDED, ());
+                            }
+                        }
+                    } else if interaction.is_drag_active() {
+                        // Drag initiated without moving yet; auto-clear after brief idle
+                        if last_move_time.is_none() {
+                            last_move_time = Some(now);
+                        } else if let Some(t) = last_move_time {
+                            if now.duration_since(t) >= Duration::from_millis(600) {
+                                interaction.set_drag_active(false);
+                                last_move_time = None;
+                                shake.reset();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Precision click-through: compare OS cursor against logical HitRects
+            let desired_ignore = if locked {
+                true
+            } else if interaction.is_drag_active() {
+                false
+            } else if let (Ok(cursor), Ok(win_pos)) =
+                (window.cursor_position(), window.outer_position())
+            {
+                let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                let lx = (cursor.x - f64::from(win_pos.x)) / scale;
+                let ly = (cursor.y - f64::from(win_pos.y)) / scale;
+                !interaction.is_point_hit(lx, ly)
+            } else {
+                false
+            };
+
+            if last_ignore != Some(desired_ignore)
+                && window.set_ignore_cursor_events(desired_ignore).is_ok()
+            {
+                last_ignore = Some(desired_ignore);
+            }
+        }
+    });
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let toggle_visibility_item =
-        MenuItem::with_id(app, MENU_TOGGLE_VISIBILITY, "Show / Hide Pet", true, None::<&str>)?;
+        MenuItem::with_id(app, MENU_TOGGLE_VISIBILITY, "显示 / 隐藏桌宠", true, None::<&str>)?;
+    let open_settings_item =
+        MenuItem::with_id(app, MENU_OPEN_SETTINGS, "打开设置与调试", true, None::<&str>)?;
+    let reset_position_item =
+        MenuItem::with_id(app, MENU_RESET_POSITION, "重置桌宠位置", true, None::<&str>)?;
     let click_through_lock_item = CheckMenuItem::with_id(
         app,
         MENU_TOGGLE_CLICK_THROUGH_LOCK,
-        "Click-Through Lock",
+        "锁定鼠标穿透",
         true,
         false,
         None::<&str>,
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
             &toggle_visibility_item,
+            &open_settings_item,
+            &reset_position_item,
             &click_through_lock_item,
             &separator,
             &quit_item,
@@ -124,11 +546,17 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("AI Desktop Pet")
+        .tooltip("AI 桌面宠物")
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             MENU_TOGGLE_VISIBILITY => {
                 toggle_main_window_visibility(app);
+            }
+            MENU_OPEN_SETTINGS => {
+                let _ = open_settings_window(app.clone());
+            }
+            MENU_RESET_POSITION => {
+                reset_main_window_position(app);
             }
             MENU_TOGGLE_CLICK_THROUGH_LOCK => {
                 let state = app.state::<ClickThroughLockState>();
@@ -242,15 +670,48 @@ async fn llm_chat_completion(
 pub fn run() {
     tauri::Builder::default()
         .manage(ClickThroughLockState::default())
+        .manage(OverlayInteractionState::default())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+
             setup_tray(app)?;
             env_monitor::spawn_env_monitor(app.handle().clone());
+            spawn_overlay_interaction_poller(app.handle().clone());
+
+            // Forward native OS file drops on the pet window to the frontend
+            if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                let handle = app.handle().clone();
+                main_win.on_window_event(move |event| {
+                    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                        let files: Vec<String> = paths
+                            .iter()
+                            .filter_map(|p| {
+                                p.file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(|s| s.to_string())
+                            })
+                            .collect();
+                        if !files.is_empty() {
+                            let _ = handle.emit(EVENT_FILES_DROPPED, FilesDroppedPayload { files });
+                        }
+                    }
+                });
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             set_click_through,
+            update_hit_rects,
             start_window_drag,
+            snap_window_to_edge,
             set_always_on_top,
+            open_settings_window,
+            close_settings_window,
+            broadcast_settings_updated,
             llm_chat_completion,
         ])
         .run(tauri::generate_context!())
@@ -259,7 +720,12 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_chat_completions_url, ClickThroughLockState};
+    use std::time::{Duration, Instant};
+
+    use super::{
+        compute_edge_snap_position, normalize_chat_completions_url, ClickThroughLockState, HitRect,
+        OverlayInteractionState, ShakeDetector,
+    };
 
     #[test]
     fn normalize_chat_completions_url_avoids_duplicate_suffix() {
@@ -298,5 +764,55 @@ mod tests {
         assert!(!state.is_locked().unwrap());
         assert!(!state.effective_ignore(false).unwrap());
         assert!(state.effective_ignore(true).unwrap());
+    }
+
+    #[test]
+    fn hit_rects_allow_transparent_margin_pass_through() {
+        let state = OverlayInteractionState::default();
+        // Before frontend reports rects, stays interactive
+        assert!(state.is_point_hit(10.0, 10.0));
+
+        state.set_rects(vec![HitRect {
+            x: 60.0,
+            y: 80.0,
+            width: 140.0,
+            height: 150.0,
+        }]);
+        assert!(state.is_point_hit(120.0, 140.0));
+        assert!(!state.is_point_hit(10.0, 10.0));
+        assert!(!state.is_point_hit(250.0, 290.0));
+    }
+
+    #[test]
+    fn edge_snap_snaps_near_screen_borders_only() {
+        // Near left & top edge -> snaps cleanly
+        assert_eq!(
+            compute_edge_snap_position(20, 24, 280, 310, 0, 0, 1920, 1080, 36, 8),
+            Some((8, 8))
+        );
+        // Near right edge -> snaps to right margin
+        assert_eq!(
+            compute_edge_snap_position(1620, 400, 280, 310, 0, 0, 1920, 1080, 36, 8),
+            Some((1632, 400))
+        );
+        // Center of screen -> no snap
+        assert_eq!(
+            compute_edge_snap_position(700, 400, 280, 310, 0, 0, 1920, 1080, 36, 8),
+            None
+        );
+    }
+
+    #[test]
+    fn shake_detector_triggers_on_rapid_reversals() {
+        let mut detector = ShakeDetector::default();
+        let t0 = Instant::now();
+        let xs = [100, 140, 95, 145, 90, 150];
+        let mut triggered = false;
+        for (i, x) in xs.iter().enumerate() {
+            if detector.record_x(*x, t0 + Duration::from_millis((i as u64) * 80)) {
+                triggered = true;
+            }
+        }
+        assert!(triggered);
     }
 }

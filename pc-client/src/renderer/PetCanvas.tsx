@@ -43,6 +43,8 @@ const DRAG_THRESHOLD_PX = 5;
 const MAX_DPR = 3;
 const PAT_RIPPLE_DURATION_SEC = 0.48;
 
+export type PetBodyZone = "head" | "belly" | "bell" | "tail";
+
 export interface PetCanvasProps {
   /** Authoritative pet emotion from `pet-core` (`intent` / `state_sync`). */
   emotion: Emotion;
@@ -56,6 +58,10 @@ export interface PetCanvasProps {
   connected?: boolean;
   /** Subtle pulsing activity aura / equalizer cue while L2 is streaming. */
   isStreaming?: boolean;
+  /** True while the user is actively dragging/lifting the pet window. */
+  isDragging?: boolean;
+  /** Monotonic counter incremented when user feeds the pet a fish treat. */
+  feedTriggerKey?: number;
   /** Logical CSS width in pixels (defaults to 220). */
   width?: number;
   /** Logical CSS height in pixels (defaults to 200). */
@@ -64,6 +70,10 @@ export interface PetCanvasProps {
   className?: string;
   /** Invoked with intensity 0.7 when clicking the pet head without dragging. */
   onPetHead?: (intensity: number) => void;
+  /** Invoked when clicking any body zone (head / bell / belly / tail). */
+  onTouchZone?: (zone: PetBodyZone, isDoubleTap: boolean) => void;
+  /** Invoked when gently rubbing back and forth across the pet's head. */
+  onRubHead?: () => void;
   /** Invoked when pointer-down on the character moves past the drag threshold. */
   onDragStart?: () => void;
   /** Invoked on right-click with viewport coordinates `{ x, y }`. */
@@ -75,6 +85,7 @@ export interface PetCanvasProps {
 export interface PetHitTestResult {
   overCharacter: boolean;
   inHeadRegion: boolean;
+  zone: PetBodyZone | null;
 }
 
 interface PetGeometry {
@@ -106,6 +117,7 @@ interface PointerTrackState {
   startX: number;
   startY: number;
   inHeadRegion: boolean;
+  zone: PetBodyZone | null;
   dragStarted: boolean;
 }
 
@@ -113,6 +125,18 @@ interface PatRipple {
   x: number;
   y: number;
   ageSec: number;
+}
+
+interface FloatingParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  symbol: string;
+  color: string;
+  size: number;
+  ageSec: number;
+  maxAgeSec: number;
 }
 
 const EMOTION_ARIA_LABELS: Record<Emotion, string> = {
@@ -274,9 +298,34 @@ export function hitTestPetCharacter(
     );
 
   const inHeadRegion = inHeadBody || inEars || inAntenna;
-  const overCharacter = inHeadRegion || inCollar || inDndBadge;
 
-  return { overCharacter, inHeadRegion };
+  // Extended Batcat sprite hit bounds (head, golden bell, curled tail, belly)
+  const spriteHalf = g.unit * 0.43;
+  const inSpriteBounds =
+    Math.abs(lx) <= spriteHalf &&
+    ly >= -spriteHalf * 0.96 &&
+    ly <= spriteHalf * 0.96;
+
+  let zone: PetBodyZone | null = null;
+  if (inSpriteBounds || inHeadRegion || inCollar) {
+    if (
+      Math.abs(lx) <= g.unit * 0.11 &&
+      ly >= g.unit * 0.02 &&
+      ly <= g.unit * 0.16
+    ) {
+      zone = "bell";
+    } else if (lx >= g.unit * 0.17 && ly >= g.unit * 0.05) {
+      zone = "tail";
+    } else if (ly >= g.unit * 0.12) {
+      zone = "belly";
+    } else {
+      zone = "head";
+    }
+  }
+
+  const overCharacter = inHeadRegion || inCollar || inDndBadge || inSpriteBounds;
+
+  return { overCharacter, inHeadRegion: inHeadRegion || zone === "head", zone };
 }
 
 /* --------------------------------------------------------------------------
@@ -803,7 +852,9 @@ function drawPetFrame(
     dndMode: boolean;
     connected: boolean;
     isStreaming: boolean;
+    isDragging: boolean;
     ripples: readonly PatRipple[];
+    particles: readonly FloatingParticle[];
   },
 ): void {
   ctx.clearRect(0, 0, width, height);
@@ -812,9 +863,9 @@ function drawPetFrame(
   const { body, palette } = frame;
 
   // 1. Soft transparent ambient shadow underneath the companion
-  const lift = Math.max(0, -body.offsetY);
-  const shadowScale = clamp(1 - lift * 1.45, 0.55, 1.18) * body.scaleX;
-  const shadowAlpha = clamp(0.24 - lift * 0.42, 0.08, 0.28);
+  const lift = Math.max(0, -body.offsetY) + (options.isDragging ? 0.16 : 0);
+  const shadowScale = clamp(1 - lift * 1.45, 0.45, 1.18) * body.scaleX;
+  const shadowAlpha = clamp(0.24 - lift * 0.42, 0.05, 0.28);
   const shadowX = g.cx + body.offsetX * g.bodyW * 0.72;
   const shadowY = g.cy + g.bodyH * 0.69;
   const shadowRx = g.bodyW * 0.39 * shadowScale;
@@ -832,15 +883,29 @@ function drawPetFrame(
   ctx.fill();
   ctx.restore();
 
-  // 2. Transform into companion body space
+  // 2. Transform into companion body space (with dangling sway when picked up/dragged)
+  const dragSwayRad = options.isDragging
+    ? Math.sin(frame.timeSec * 11.5) * 0.095
+    : 0;
+  const dragLiftY = options.isDragging ? -6 : 0;
+  const dragStretchX = options.isDragging ? 0.96 : 1;
+  const dragStretchY = options.isDragging ? 1.05 : 1;
+
   ctx.save();
-  ctx.translate(g.cx + body.offsetX * g.bodyW, g.cy + body.offsetY * g.bodyH);
-  ctx.rotate(body.rotationRad);
-  ctx.scale(body.scaleX, body.scaleY);
+  ctx.translate(
+    g.cx + body.offsetX * g.bodyW,
+    g.cy + body.offsetY * g.bodyH + dragLiftY,
+  );
+  ctx.rotate(body.rotationRad + dragSwayRad);
+  ctx.scale(body.scaleX * dragStretchX, body.scaleY * dragStretchY);
 
   const isBlinking =
     frame.leftEye.openness < 0.25 && frame.rightEye.openness < 0.25;
-  const sprite = getCowCatSprite(frame.emotion, isBlinking);
+  const effectiveEmotion: Emotion =
+    options.isDragging && frame.emotion !== "dizzy"
+      ? "surprised"
+      : frame.emotion;
+  const sprite = getCowCatSprite(effectiveEmotion, isBlinking);
 
   if (sprite) {
     // 2s-a. Soft ambient glow behind the illustrated cow cat while speaking/streaming
@@ -917,6 +982,21 @@ function drawPetFrame(
       ctx.strokeStyle = rgbToCss(palette.eyeRgb, alpha);
       ctx.lineWidth = 1.6 * (1 - p * 0.5);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Floating interactive particles (hearts, chimes, fish treats, sparkles)
+    for (const pt of options.particles) {
+      const progress = clamp(pt.ageSec / Math.max(pt.maxAgeSec, 0.1), 0, 1);
+      const alpha = progress < 0.2 ? progress / 0.2 : 1 - (progress - 0.2) / 0.8;
+      const scale = 0.75 + 0.35 * Math.sin(progress * Math.PI);
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.font = `700 ${Math.round(pt.size * scale)}px "Segoe UI Emoji", "Apple Color Emoji", system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = pt.color;
+      ctx.fillText(pt.symbol, pt.x, pt.y);
       ctx.restore();
     }
     return;
@@ -1282,10 +1362,14 @@ export function PetCanvas({
   dndMode = false,
   connected = true,
   isStreaming = false,
+  isDragging = false,
+  feedTriggerKey = 0,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
   className,
   onPetHead,
+  onTouchZone,
+  onRubHead,
   onDragStart,
   onContextMenu,
   onHoverCharacterChange,
@@ -1295,10 +1379,11 @@ export function PetCanvas({
     () => new PetAnimationController(emotion),
   );
   const lastActionKeyRef = useRef<number | null>(null);
+  const lastFeedKeyRef = useRef<number>(feedTriggerKey);
 
   // Mutable refs read inside 60fps rAF loop without restarting the loop
-  const renderOptsRef = useRef({ dndMode, connected, isStreaming });
-  renderOptsRef.current = { dndMode, connected, isStreaming };
+  const renderOptsRef = useRef({ dndMode, connected, isStreaming, isDragging });
+  renderOptsRef.current = { dndMode, connected, isStreaming, isDragging };
 
   const sizeRef = useRef({ width, height });
   sizeRef.current = { width, height };
@@ -1308,9 +1393,38 @@ export function PetCanvas({
   const suppressNextClickRef = useRef(false);
   const lastHeadTapMsRef = useRef(0);
   const ripplesRef = useRef<PatRipple[]>([]);
+  const particlesRef = useRef<FloatingParticle[]>([]);
+  const rubStateRef = useRef<{
+    lastX: number | null;
+    travel: number;
+    lastResetMs: number;
+    lastTriggerMs: number;
+  }>({ lastX: null, travel: 0, lastResetMs: 0, lastTriggerMs: 0 });
 
   const [cursorMode, setCursorMode] = useState<"default" | "pointer" | "grabbing">(
     "default",
+  );
+
+  const spawnParticles = useCallback(
+    (
+      x: number,
+      y: number,
+      specs: Array<{ symbol: string; color: string; size?: number }>,
+    ) => {
+      const created: FloatingParticle[] = specs.map((spec, idx) => ({
+        x: x + (idx - (specs.length - 1) * 0.5) * 14 + (Math.random() - 0.5) * 8,
+        y: y - idx * 4,
+        vx: (Math.random() - 0.5) * 26,
+        vy: -(34 + Math.random() * 22),
+        symbol: spec.symbol,
+        color: spec.color,
+        size: spec.size ?? 15,
+        ageSec: 0,
+        maxAgeSec: 0.95 + Math.random() * 0.25,
+      }));
+      particlesRef.current = [...particlesRef.current.slice(-16), ...created];
+    },
+    [],
   );
 
   // Preload illustrated cow-cat PNG sprites on mount
@@ -1332,6 +1446,18 @@ export function PetCanvas({
       }
     }
   }, [action, actionTriggerKey, controller]);
+
+  // Spawn fish treat + heart particles whenever user feeds the cat
+  useEffect(() => {
+    if (feedTriggerKey !== lastFeedKeyRef.current) {
+      lastFeedKeyRef.current = feedTriggerKey;
+      spawnParticles(width * 0.5, height * 0.42, [
+        { symbol: "🐟", color: "#38bdf8", size: 20 },
+        { symbol: "♥", color: "#fb7185", size: 14 },
+        { symbol: "✦", color: "#fbbf24", size: 13 },
+      ]);
+    }
+  }, [feedTriggerKey, height, spawnParticles, width]);
 
   // Ensure click-through state resets cleanly on unmount
   useEffect(() => {
@@ -1394,6 +1520,19 @@ export function PetCanvas({
           .filter((r) => r.ageSec < PAT_RIPPLE_DURATION_SEC);
       }
 
+      // Advance floating particles
+      if (particlesRef.current.length > 0) {
+        particlesRef.current = particlesRef.current
+          .map((p) => ({
+            ...p,
+            x: p.x + p.vx * dtSec,
+            y: p.y + p.vy * dtSec,
+            vy: p.vy * (1 - Math.min(0.6, dtSec * 1.4)),
+            ageSec: p.ageSec + dtSec,
+          }))
+          .filter((p) => p.ageSec < p.maxAgeSec);
+      }
+
       const frame = controller.step(dtSec);
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1401,7 +1540,9 @@ export function PetCanvas({
         dndMode: renderOptsRef.current.dndMode,
         connected: renderOptsRef.current.connected,
         isStreaming: renderOptsRef.current.isStreaming,
+        isDragging: renderOptsRef.current.isDragging,
         ripples: ripplesRef.current,
+        particles: particlesRef.current,
       });
 
       rafId = window.requestAnimationFrame(renderFrame);
@@ -1453,6 +1594,39 @@ export function PetCanvas({
     ];
   }, []);
 
+  const emitZoneReactionParticles = useCallback(
+    (zone: PetBodyZone, x: number, y: number, isDoubleTap: boolean) => {
+      if (zone === "head") {
+        spawnParticles(
+          x,
+          y - 8,
+          isDoubleTap
+            ? [
+                { symbol: "♥", color: "#fb7185", size: 16 },
+                { symbol: "♥", color: "#f472b6", size: 14 },
+                { symbol: "✦", color: "#fde047", size: 13 },
+              ]
+            : [{ symbol: "♥", color: "#fb7185", size: 15 }],
+        );
+      } else if (zone === "bell") {
+        spawnParticles(x, y - 6, [
+          { symbol: "♪", color: "#fbbf24", size: 16 },
+          { symbol: "✦", color: "#fde047", size: 12 },
+        ]);
+      } else if (zone === "belly") {
+        spawnParticles(x, y - 6, [
+          { symbol: "✦", color: "#fb923c", size: 14 },
+          { symbol: "!", color: "#f43f5e", size: 15 },
+        ]);
+      } else {
+        spawnParticles(x, y - 8, [
+          { symbol: "!", color: "#a78bfa", size: 15 },
+        ]);
+      }
+    },
+    [spawnParticles],
+  );
+
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLCanvasElement>) => {
       const active = pointerTrackRef.current;
@@ -1472,6 +1646,33 @@ export function PetCanvas({
       const ny = clamp((y - height * 0.54) / (height * 0.5), -1, 1);
       controller.setLookTarget(nx, ny);
 
+      // Gentle continuous head-rubbing gesture when hovering over head without pressing down
+      if (!active && (event.buttons & 1) === 0 && hit.zone === "head") {
+        const now = Date.now();
+        const rub = rubStateRef.current;
+        if (now - rub.lastResetMs > 1100) {
+          rub.travel = 0;
+          rub.lastResetMs = now;
+        }
+        if (rub.lastX !== null) {
+          rub.travel += Math.abs(x - rub.lastX);
+        }
+        rub.lastX = x;
+
+        if (rub.travel >= 155 && now - rub.lastTriggerMs > 1600) {
+          rub.travel = 0;
+          rub.lastResetMs = now;
+          rub.lastTriggerMs = now;
+          spawnParticles(x, y - 10, [
+            { symbol: "♥", color: "#fb7185", size: 16 },
+            { symbol: "♥", color: "#f472b6", size: 13 },
+          ]);
+          onRubHead?.();
+        }
+      } else {
+        rubStateRef.current.lastX = null;
+      }
+
       const current = pointerTrackRef.current;
       if (current && current.pointerId === event.pointerId && !current.dragStarted) {
         const dist = Math.hypot(
@@ -1486,7 +1687,17 @@ export function PetCanvas({
         }
       }
     },
-    [controller, dndMode, getLocalCoords, height, onDragStart, updateHoverState, width],
+    [
+      controller,
+      dndMode,
+      getLocalCoords,
+      height,
+      onDragStart,
+      onRubHead,
+      spawnParticles,
+      updateHoverState,
+      width,
+    ],
   );
 
   const handlePointerDown = useCallback(
@@ -1512,6 +1723,7 @@ export function PetCanvas({
         startX: event.clientX,
         startY: event.clientY,
         inHeadRegion: hit.inHeadRegion,
+        zone: hit.zone,
         dragStarted: false,
       };
     },
@@ -1532,16 +1744,32 @@ export function PetCanvas({
       const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode);
       updateHoverState(hit.overCharacter);
 
-      if (!active.dragStarted && active.inHeadRegion) {
+      const zone = active.zone ?? hit.zone;
+      if (!active.dragStarted && zone) {
         suppressNextClickRef.current = true;
         const now = Date.now();
         const isDoubleTap = now - lastHeadTapMsRef.current <= 340;
         lastHeadTapMsRef.current = isDoubleTap ? 0 : now;
         emitPatRipple(x, y);
-        onPetHead?.(isDoubleTap ? 0.9 : DEFAULT_PET_HEAD_INTENSITY);
+        emitZoneReactionParticles(zone, x, y, isDoubleTap);
+        if (zone === "head") {
+          onPetHead?.(isDoubleTap ? 0.9 : DEFAULT_PET_HEAD_INTENSITY);
+        }
+        onTouchZone?.(zone, isDoubleTap);
       }
     },
-    [controller, dndMode, emitPatRipple, getLocalCoords, height, onPetHead, updateHoverState, width],
+    [
+      controller,
+      dndMode,
+      emitPatRipple,
+      emitZoneReactionParticles,
+      getLocalCoords,
+      height,
+      onPetHead,
+      onTouchZone,
+      updateHoverState,
+      width,
+    ],
   );
 
   const handlePointerCancel = useCallback(
@@ -1556,6 +1784,7 @@ export function PetCanvas({
 
   const handlePointerLeave = useCallback(() => {
     controller.clearLookTarget();
+    rubStateRef.current.lastX = null;
     if (pointerTrackRef.current?.dragStarted) {
       pointerTrackRef.current = null;
     }
@@ -1575,12 +1804,26 @@ export function PetCanvas({
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
       const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode);
-      if (hit.inHeadRegion) {
+      if (hit.zone) {
         emitPatRipple(x, y);
-        onPetHead?.(DEFAULT_PET_HEAD_INTENSITY);
+        emitZoneReactionParticles(hit.zone, x, y, false);
+        if (hit.zone === "head") {
+          onPetHead?.(DEFAULT_PET_HEAD_INTENSITY);
+        }
+        onTouchZone?.(hit.zone, false);
       }
     },
-    [controller, dndMode, emitPatRipple, getLocalCoords, height, onPetHead, width],
+    [
+      controller,
+      dndMode,
+      emitPatRipple,
+      emitZoneReactionParticles,
+      getLocalCoords,
+      height,
+      onPetHead,
+      onTouchZone,
+      width,
+    ],
   );
 
   const handleContextMenu = useCallback(

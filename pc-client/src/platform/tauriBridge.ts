@@ -17,6 +17,10 @@ export const PET_PLATFORM_EVENTS = {
   DND_CHANGED: "pet://dnd_changed",
   SYSTEM_IDLE: "pet://system_idle",
   CLICK_THROUGH_LOCK_CHANGED: "pet://click_through_lock_changed",
+  WINDOW_SHAKEN: "pet://window_shaken",
+  WINDOW_DRAG_ENDED: "pet://window_drag_ended",
+  FILES_DROPPED: "pet://files_dropped",
+  SETTINGS_UPDATED: "pet://settings_updated",
 } as const;
 
 export type PetPlatformEventName =
@@ -296,12 +300,95 @@ export async function llmChatCompletion(
   });
 }
 
+export interface HitRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FilesDroppedPlatformPayload {
+  files: string[];
+}
+
+/** Reports active interactive CSS bounding rects to Rust for precision click-through. */
+export async function updateHitRects(rects: HitRect[]): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("update_hit_rects", { rects });
+  } catch {
+    // Safe ignore in non-Tauri or older host
+  }
+}
+
+/** Opens or focuses the independent Settings & Debug window in Tauri. */
+export async function openSettingsWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("open_settings_window");
+    return true;
+  } catch (err) {
+    console.warn("[tauriBridge] openSettingsWindow failed:", err);
+    return false;
+  }
+}
+
+/** Closes the independent Settings window if open. */
+export async function closeSettingsWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("close_settings_window");
+  } catch {
+    // ignore
+  }
+}
+
+/** Broadcasts that settings in localStorage were updated so the main window reloads them. */
+export async function broadcastSettingsUpdated(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("broadcast_settings_updated");
+  } catch {
+    // ignore
+  }
+}
+
+/** Snaps the pet window cleanly to the nearest monitor edge if within threshold. */
+export async function snapWindowToEdge(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    return Boolean(await invoke<boolean>("snap_window_to_edge"));
+  } catch {
+    return false;
+  }
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
   setIgnoreCursorEvents,
+  updateHitRects,
   startWindowDrag,
+  snapWindowToEdge,
   setAlwaysOnTop,
+  openSettingsWindow,
+  closeSettingsWindow,
+  broadcastSettingsUpdated,
   listenPlatformEvent,
   listenDndChanged,
   listenSystemIdle,

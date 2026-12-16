@@ -308,6 +308,7 @@ export function SpeechBubble({
       aria-hidden={!isVisible}
       data-testid="speech-bubble"
       data-visible={isVisible ? "true" : "false"}
+      data-pet-interactive={isVisible ? "true" : "false"}
       data-thinking={showThinking ? "true" : "false"}
       data-streaming={isStreaming ? "true" : "false"}
       data-source-layer={sourceLayer ?? ""}

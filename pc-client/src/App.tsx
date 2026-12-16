@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from "react";
@@ -29,6 +30,8 @@ import { DebugPanel } from "./debug/DebugPanel";
 import {
   PET_PLATFORM_EVENTS,
   tauriBridge,
+  type FilesDroppedPlatformPayload,
+  type HitRect,
   type PlatformClickThroughLockPayload,
   type UnlistenFn,
 } from "./platform/tauriBridge";
@@ -37,6 +40,7 @@ import {
   DEFAULT_PET_CANVAS_WIDTH,
   DEFAULT_PET_HEAD_INTENSITY,
   PetCanvas,
+  type PetBodyZone,
 } from "./renderer/PetCanvas";
 import { QuickActionDock } from "./renderer/QuickActionDock";
 import { SpeechBubble } from "./renderer/SpeechBubble";
@@ -821,16 +825,110 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     [client],
   );
 
+  const [isDraggingPet, setIsDraggingPet] = useState(false);
+  const [feedTriggerKey, setFeedTriggerKey] = useState(0);
+
+  const emitPlayfulReaction = useCallback(
+    (
+      emotion: PetStateSnapshot["current_emotion"],
+      action: "none" | "nod" | "shake_head" | "bounce" | "wiggle" | "sleep_curl",
+      text: string,
+    ) => {
+      const { state: next } = applyIntentFrame(intentStateRef.current, {
+        type: "intent",
+        turn_id: `local-touch-${Date.now()}`,
+        source_layer: "L1",
+        emotion,
+        action,
+        speech_text: text,
+        is_final: true,
+      });
+      intentStateRef.current = next;
+      setIntentState(next);
+      setBubbleMessageKey((seq) => seq + 1);
+    },
+    [],
+  );
+
   const handleDragStart = useCallback(() => {
     setContextMenu(null);
+    setIsDraggingPet(true);
+    emitPlayfulReaction("surprised", "wiggle", "哎呀别拎我后颈皮喵~！");
     void tauriBridge.startWindowDrag();
-  }, []);
+  }, [emitPlayfulReaction]);
+
+  const handleTouchZone = useCallback(
+    (zone: PetBodyZone, isDoubleTap: boolean) => {
+      if (zone === "head") {
+        // Head pats are already handled via onPetHead (L1/L2 pipeline).
+        return;
+      }
+      if (zone === "bell") {
+        emitPlayfulReaction(
+          "listening",
+          "wiggle",
+          isDoubleTap ? "叮铃叮铃~ 我一直在听呢喵！🔔" : "叮铃~ 叫我有事吗喵？🔔",
+        );
+      } else if (zone === "belly") {
+        emitPlayfulReaction(
+          isDoubleTap ? "shy" : "surprised",
+          "bounce",
+          isDoubleTap ? "呜呜肚皮不能一直挠啦，好痒喵！" : "哇！肚皮好痒别乱戳喵~",
+        );
+      } else if (zone === "tail") {
+        emitPlayfulReaction(
+          "surprised",
+          "wiggle",
+          "尾巴是猫咪的开关，不许随便捏喵！",
+        );
+      }
+    },
+    [emitPlayfulReaction],
+  );
+
+  const handleRubHead = useCallback(() => {
+    emitPlayfulReaction("shy", "wiggle", "呼噜呼噜~ 铲屎官手法真好喵 ♥");
+  }, [emitPlayfulReaction]);
+
+  const handleFeedFish = useCallback(() => {
+    setContextMenu(null);
+    setFeedTriggerKey((k) => k + 1);
+    const lines = [
+      "咔嚓咔嚓~ 小鱼干真香喵！🐟",
+      "谢谢铲屎官投喂！亲密度 +1 ♥",
+      "好吃到耳朵起飞~ 再来一条喵！🐟",
+    ];
+    const line = lines[Math.floor(Math.random() * lines.length)] ?? lines[0];
+    emitPlayfulReaction("happy", "bounce", line);
+  }, [emitPlayfulReaction]);
+
+  const handleFilesDropped = useCallback(
+    (fileNames: string[]) => {
+      if (fileNames.length === 0) {
+        return;
+      }
+      const first = fileNames[0];
+      const ext = first.split(".").pop()?.toLowerCase() ?? "";
+      let reply = `哇，这是「${first}」吗？我帮你看着喵~`;
+      if (["ts", "tsx", "js", "py", "rs", "cpp", "c", "h", "go", "java"].includes(ext)) {
+        reply = `让我瞅瞅「${first}」有没有 Bug 喵~ 🧐`;
+      } else if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) {
+        reply = `哇，好看的图片「${first}」喵！🖼️`;
+      } else if (["md", "txt", "pdf", "doc", "docx"].includes(ext)) {
+        reply = `好多字呀「${first}」，需要我陪你一起看吗喵？📄`;
+      } else if (fileNames.length > 1) {
+        reply = `一口气扔给我 ${fileNames.length} 个文件，猫爪接不过来啦喵~`;
+      }
+      emitPlayfulReaction("thinking", "nod", reply);
+    },
+    [emitPlayfulReaction],
+  );
 
   const handleOpenContextMenu = useCallback((pos: ContextMenuPosition) => {
     const viewportW =
-      typeof window !== "undefined" ? window.innerWidth : 420;
+      typeof window !== "undefined" ? window.innerWidth : 280;
     const viewportH =
-      typeof window !== "undefined" ? window.innerHeight : 520;
+      typeof window !== "undefined" ? window.innerHeight : 310;
     setContextMenu(clampMenuPosition(pos.x, pos.y, viewportW, viewportH));
   }, []);
 
@@ -844,6 +942,10 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   );
 
   const handleToggleDebugPanel = useCallback(() => {
+    if (tauriBridge.isTauriRuntime()) {
+      void tauriBridge.openSettingsWindow();
+      return;
+    }
     setIsDebugPanelOpen((prev) => !prev);
   }, []);
 
@@ -861,6 +963,7 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       setAppSettings(next);
       savePetAppSettings(next);
       localBrainRef.current?.updateSettings(next);
+      void tauriBridge.broadcastSettingsUpdated();
       if (!injectedClient && next.wsUrl !== client.url) {
         client.disconnect();
         setClient(
@@ -1133,6 +1236,10 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleMenuToggleDebugPanel = useCallback(() => {
     setContextMenu(null);
+    if (tauriBridge.isTauriRuntime()) {
+      void tauriBridge.openSettingsWindow();
+      return;
+    }
     setIsDebugPanelOpen((prev) => !prev);
   }, []);
 
@@ -1186,6 +1293,102 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     handleReconnect();
   }, [handleReconnect]);
 
+  // Subscribe to Rust drag-shake, drag-end, native file-drop, and cross-window settings sync events
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: UnlistenFn[] = [];
+
+    const register = async () => {
+      const u1 = await tauriBridge.listenPlatformEvent<void>(
+        PET_PLATFORM_EVENTS.WINDOW_SHAKEN,
+        () => {
+          if (!disposed) {
+            emitPlayfulReaction("dizzy", "wiggle", "哇哇哇晃得头好晕喵~ 😵‍💫");
+          }
+        },
+      );
+      const u2 = await tauriBridge.listenPlatformEvent<void>(
+        PET_PLATFORM_EVENTS.WINDOW_DRAG_ENDED,
+        () => {
+          if (!disposed) {
+            setIsDraggingPet(false);
+            // Cute landing drop-bounce after drag finishes
+            const current = intentStateRef.current;
+            if (current.emotion !== "dizzy") {
+              emitPlayfulReaction("happy", "bounce", "安全着陆喵~ 🐾");
+            }
+          }
+        },
+      );
+      const u3 = await tauriBridge.listenPlatformEvent<FilesDroppedPlatformPayload>(
+        PET_PLATFORM_EVENTS.FILES_DROPPED,
+        (payload) => {
+          if (!disposed && payload && Array.isArray(payload.files)) {
+            handleFilesDropped(payload.files);
+          }
+        },
+      );
+      const u4 = await tauriBridge.listenPlatformEvent<void>(
+        PET_PLATFORM_EVENTS.SETTINGS_UPDATED,
+        () => {
+          if (!disposed) {
+            const reloaded = loadPetAppSettings();
+            setAppSettings(reloaded);
+            localBrainRef.current?.updateSettings(reloaded);
+            if (!injectedClient && reloaded.wsUrl !== client.url) {
+              client.disconnect();
+              setClient(
+                new PetWsClient({
+                  url: reloaded.wsUrl,
+                  maxLogEntries: MAX_LOG_ENTRIES,
+                }),
+              );
+            }
+          }
+        },
+      );
+
+      if (disposed) {
+        u1();
+        u2();
+        u3();
+        u4();
+      } else {
+        unlisteners.push(u1, u2, u3, u4);
+      }
+    };
+
+    void register();
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [client, emitPlayfulReaction, handleFilesDropped, injectedClient]);
+
+  // Safety auto-clear for isDraggingPet in non-Tauri browser preview
+  useEffect(() => {
+    if (!isDraggingPet || tauriBridge.isTauriRuntime()) {
+      return;
+    }
+    const timer = window.setTimeout(() => setIsDraggingPet(false), 900);
+    return () => window.clearTimeout(timer);
+  }, [isDraggingPet]);
+
+  const handleHtmlDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+  }, []);
+
+  const handleHtmlDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const files = Array.from(event.dataTransfer?.files ?? []).map((f) => f.name);
+      if (files.length > 0) {
+        handleFilesDropped(files);
+      }
+    },
+    [handleFilesDropped],
+  );
+
   const isLocalMode =
     connectionStatus === "reconnecting" || connectionStatus === "disconnected";
 
@@ -1214,6 +1417,70 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     isSpeaking,
   ]);
 
+  const isSettingsWindow =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("window") === "settings";
+
+  // Report tight interactive bounding rects to Rust for precision transparent click-through
+  useEffect(() => {
+    if (!tauriBridge.isTauriRuntime() || isSettingsWindow) {
+      return;
+    }
+
+    const syncHitRects = () => {
+      const rects: HitRect[] = [];
+
+      // Tight pet silhouette box inside PetCanvas (avoids blocking clicks on transparent margins)
+      const canvasEl = document.querySelector<HTMLElement>('[data-testid="pet-canvas"]');
+      if (canvasEl) {
+        const r = canvasEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          const insetX = r.width * 0.14;
+          const insetY = r.height * 0.08;
+          rects.push({
+            x: r.left + insetX,
+            y: r.top + insetY,
+            width: Math.max(20, r.width - insetX * 2),
+            height: Math.max(20, r.height - insetY * 1.4),
+          });
+        }
+      }
+
+      // Active visible UI overlays (bubble, dock, chat bar, status pill, context menu)
+      const nodes = document.querySelectorAll<HTMLElement>('[data-pet-interactive="true"]');
+      nodes.forEach((node) => {
+        const r = node.getBoundingClientRect();
+        if (r.width > 1 && r.height > 1) {
+          rects.push({
+            x: r.left,
+            y: r.top,
+            width: r.width,
+            height: r.height,
+          });
+        }
+      });
+
+      void tauriBridge.updateHitRects(rects);
+    };
+
+    const raf = window.requestAnimationFrame(syncHitRects);
+    const timer = window.setInterval(syncHitRects, 250);
+    window.addEventListener("resize", syncHitRects);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearInterval(timer);
+      window.removeEventListener("resize", syncHitRects);
+    };
+  }, [
+    contextMenu,
+    intentState.bubbleText,
+    intentState.isStreaming,
+    isDebugPanelOpen,
+    isDockVisible,
+    isQuickChatOpen,
+    isSettingsWindow,
+  ]);
+
   const displayPetState = useMemo<PetStateSnapshot>(
     () => ({
       ...petState,
@@ -1226,20 +1493,75 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     intentState.isStreaming && intentState.emotion === "thinking";
   const canvasWidth = isDebugPanelOpen
     ? COMPACT_CANVAS_WIDTH
-    : DEFAULT_PET_CANVAS_WIDTH;
+    : tauriBridge.isTauriRuntime()
+      ? 184
+      : DEFAULT_PET_CANVAS_WIDTH;
   const canvasHeight = isDebugPanelOpen
     ? COMPACT_CANVAS_HEIGHT
-    : DEFAULT_PET_CANVAS_HEIGHT;
+    : tauriBridge.isTauriRuntime()
+      ? 172
+      : DEFAULT_PET_CANVAS_HEIGHT;
+
+  // Independent Settings & Debug Window view (opened via `index.html?window=settings`)
+  if (isSettingsWindow) {
+    return (
+      <div
+        className="pet-settings-window"
+        style={{
+          minHeight: "100vh",
+          background: "#0f172a",
+          padding: "12px",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-start",
+          overflowY: "auto",
+        }}
+        data-testid="pet-settings-window"
+      >
+        <DebugPanel
+          isOpen={true}
+          onClose={() => {
+            void tauriBridge.closeSettingsWindow();
+          }}
+          connectionStatus={connectionStatus}
+          wsUrl={client.url}
+          onReconnect={handleReconnect}
+          petState={displayPetState}
+          activeL2TurnId={intentState.activeL2TurnId}
+          logs={logs}
+          onClearLogs={handleClearLogs}
+          onSendEvent={handleSendEvent}
+          onSendText={handleSendText}
+          onAbort={handleAbort}
+          onStartVoiceCapture={handleStartVoiceCapture}
+          onStopVoiceCapture={handleStopVoiceCapture}
+          onSimulateVoiceInput={handleSimulateVoiceInput}
+          isRecording={isRecording}
+          isSpeaking={isSpeaking}
+          voiceError={voiceError}
+          isLocalMode={isLocalMode}
+          appSettings={appSettings}
+          onSaveAppSettings={handleSaveAppSettings}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="pet-app" data-testid="pet-app">
+    <div
+      className="pet-app"
+      data-testid="pet-app"
+      onDragOver={handleHtmlDragOver}
+      onDrop={handleHtmlDrop}
+    >
       {/* Subtle Top-Left Connection Status Pill */}
       <button
         type="button"
         className="pet-status-badge"
         style={STATUS_BADGE_BUTTON_STYLE}
-        title="点击打开/折叠桌宠控制面板（右键呼出菜单，快捷键 Ctrl+Shift+D）"
+        title="点击打开桌宠设置（右键呼出菜单，快捷键 Ctrl+Shift+D）"
         data-testid="pet-status-badge"
+        data-pet-interactive="true"
         onClick={handleToggleDebugPanel}
         onContextMenu={handleStatusBadgeContextMenu}
         onMouseEnter={() => setIsHoveringStatusBadge(true)}
@@ -1290,9 +1612,13 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             dndMode={petState.dnd_mode}
             connected={connectionStatus === "connected" || isLocalMode}
             isStreaming={intentState.isStreaming}
+            isDragging={isDraggingPet}
+            feedTriggerKey={feedTriggerKey}
             width={canvasWidth}
             height={canvasHeight}
             onPetHead={handlePetHead}
+            onTouchZone={handleTouchZone}
+            onRubHead={handleRubHead}
             onDragStart={handleDragStart}
             onContextMenu={handleOpenContextMenu}
             onHoverCharacterChange={setIsHoveringCharacter}
@@ -1315,19 +1641,21 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               onToggleDnd={handleMenuToggleDnd}
               isSleepy={isSleepy}
               onToggleSleep={handleToggleSleep}
+              onFeedFish={handleFeedFish}
               onOpenPanel={() => {
                 setIsQuickChatOpen(false);
-                setIsDebugPanelOpen(true);
+                handleToggleDebugPanel();
               }}
             />
           )}
         </div>
       </main>
 
-      {/* Collapsible Desktop Control Panel */}
+      {/* Collapsible Desktop Control Panel (Inline fallback for browser / tests) */}
       {isDebugPanelOpen && (
         <div
           style={DEBUG_PANEL_HOST_STYLE}
+          data-pet-interactive="true"
           onMouseEnter={() => setIsHoveringDebugPanel(true)}
           onMouseLeave={() => setIsHoveringDebugPanel(false)}
         >
@@ -1365,6 +1693,7 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           role="menu"
           aria-label="桌面宠物快捷菜单"
           data-testid="pet-context-menu"
+          data-pet-interactive="true"
           style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
           onMouseEnter={() => setIsHoveringContextMenu(true)}
           onMouseLeave={() => setIsHoveringContextMenu(false)}
@@ -1381,6 +1710,17 @@ export function App({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           >
             <span>快捷对话</span>
             <span className="context-menu__shortcut">💬</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className="context-menu__item"
+            data-testid="menu-feed-fish"
+            onClick={handleFeedFish}
+          >
+            <span>投喂小鱼干</span>
+            <span className="context-menu__shortcut">🐟</span>
           </button>
 
           <button
