@@ -268,6 +268,38 @@ export function listSystemVoices(): SystemVoiceOption[] {
     .map((v) => ({ name: v.name, lang: v.lang }));
 }
 
+/**
+ * Strips Unicode emojis, pictographs, variation selectors, ZWJ sequences,
+ * decorative symbols (♥ ✦ ♪ ★ etc.), and markdown markers so TTS never reads
+ * "fish", "heart", or "sparkles" out loud.
+ */
+export function sanitizeTextForSpeech(input: string): string {
+  return input
+    // Strip all Unicode emojis, pictographs, flags, and keycap sequences
+    .replace(
+      /[\p{Extended_Pictographic}\p{Regional_Indicator}\u200D\uFE0E\uFE0F\u20E3]/gu,
+      "",
+    )
+    // Strip decorative symbols commonly used in pet speech bubbles
+    .replace(/[♥♡❤❥✦✧★☆♪♫♬☀☁☂☃❄✿❀❁🐾🔔🐟]+/gu, "")
+    // Strip markdown formatting noise
+    .replace(/[*_`#>]+/g, "")
+    // Collapse repeated spaces/newlines cleanly
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Extracts the voice persona token from an Edge short name (e.g. `zh-CN-XiaoyiNeural` -> `xiaoyi`). */
+function extractEdgeVoiceKeyword(edgeVoiceId: string): string | null {
+  const parts = edgeVoiceId.trim().split("-");
+  const last = parts[parts.length - 1];
+  if (!last) {
+    return null;
+  }
+  const cleaned = last.replace(/Neural$/i, "").toLowerCase();
+  return cleaned.length >= 3 ? cleaned : null;
+}
+
 function base64ToAudioBlobUrl(payload: TtsAudioPayload): string {
   const binary = window.atob(payload.audio_base64);
   const bytes = new Uint8Array(binary.length);
@@ -336,7 +368,11 @@ export class LocalSpeechSynthesizer {
     payload: TtsAudioPayload,
     seq: number,
     volume: number,
-    options?: { onStart?: () => void; onEnd?: () => void; onError?: (err: string) => void },
+    options?: {
+      onStart?: () => void;
+      onEnd?: () => void;
+      onError?: (err: string) => void;
+    },
   ): void {
     if (seq !== this.playSeq) {
       return;
@@ -389,7 +425,13 @@ export class LocalSpeechSynthesizer {
     text: string,
     seq: number,
     voiceCfg: PetVoiceSettings,
-    options?: { lang?: string; onStart?: () => void; onEnd?: () => void },
+    options?: {
+      lang?: string;
+      preferredKeyword?: string | null;
+      onStart?: () => void;
+      onEnd?: () => void;
+      onInfo?: (info: string) => void;
+    },
   ): boolean {
     if (
       typeof window === "undefined" ||
@@ -412,15 +454,35 @@ export class LocalSpeechSynthesizer {
       utterance.volume = voiceCfg.volume;
 
       const voices = window.speechSynthesis.getVoices();
+      let matched: SpeechSynthesisVoice | undefined;
       if (voices.length > 0) {
-        const matched = voiceCfg.systemVoiceName
-          ? voices.find((v) => v.name === voiceCfg.systemVoiceName)
-          : voices.find((v) => v.lang.toLowerCase().startsWith("zh"));
+        if (options?.preferredKeyword) {
+          const kw = options.preferredKeyword.toLowerCase();
+          matched = voices.find((v) => v.name.toLowerCase().includes(kw));
+        }
+        if (!matched && voiceCfg.systemVoiceName) {
+          matched = voices.find((v) => v.name === voiceCfg.systemVoiceName);
+        }
+        if (!matched) {
+          // Prefer natural/online Chinese voices in Windows WebView2 (Edge) when available
+          matched =
+            voices.find(
+              (v) =>
+                v.lang.toLowerCase().startsWith("zh") &&
+                /natural|online|xiaoyi|xiaoxiao/i.test(v.name),
+            ) ?? voices.find((v) => v.lang.toLowerCase().startsWith("zh"));
+        }
         if (matched) {
           utterance.voice = matched;
           utterance.lang = matched.lang || utterance.lang;
         }
       }
+
+      options?.onInfo?.(
+        matched
+          ? `正在使用系统音色：${matched.name}（语速 ${voiceCfg.rate.toFixed(2)}x，音调 ${voiceCfg.pitch.toFixed(2)}x）`
+          : `正在使用默认系统音色（语速 ${voiceCfg.rate.toFixed(2)}x，音调 ${voiceCfg.pitch.toFixed(2)}x）`,
+      );
 
       utterance.onstart = () => {
         if (seq === this.playSeq) {
@@ -461,12 +523,13 @@ export class LocalSpeechSynthesizer {
       fallbackLlmOverride?: { baseUrl: string; apiKey: string };
       onStart?: () => void;
       onEnd?: () => void;
+      onInfo?: (info: string) => void;
       onError?: (message: string) => void;
     },
   ): boolean {
-    const trimmed = text.trim();
+    const cleanText = sanitizeTextForSpeech(text);
     const voiceCfg = options?.voiceOverride ?? this.settings;
-    if (!trimmed || !voiceCfg.enabled || !this.isSupported) {
+    if (!cleanText || !voiceCfg.enabled || !this.isSupported) {
       return false;
     }
 
@@ -479,7 +542,7 @@ export class LocalSpeechSynthesizer {
       options?.onStart?.();
       void tauriBridge
         .ttsEdgeSynthesize({
-          text: trimmed,
+          text: cleanText,
           voice: voiceCfg.edgeVoice,
           rate: voiceCfg.rate,
           pitch: voiceCfg.pitch,
@@ -489,9 +552,15 @@ export class LocalSpeechSynthesizer {
             return;
           }
           if (payload) {
+            options?.onInfo?.(
+              `正在使用 Edge 神经音色：${voiceCfg.edgeVoice}（语速 ${voiceCfg.rate.toFixed(2)}x，音调 ${voiceCfg.pitch.toFixed(2)}x）`,
+            );
             this.playAudioPayload(payload, seq, voiceCfg.volume, options);
           } else {
-            this.speakViaSystem(trimmed, seq, voiceCfg, options);
+            this.speakViaSystem(cleanText, seq, voiceCfg, {
+              ...options,
+              preferredKeyword: extractEdgeVoiceKeyword(voiceCfg.edgeVoice),
+            });
           }
         })
         .catch((err) => {
@@ -499,8 +568,11 @@ export class LocalSpeechSynthesizer {
             return;
           }
           const msg = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
-          options?.onError?.(`Edge 神经语音暂不可用，已自动回退系统音色 (${msg})`);
-          this.speakViaSystem(trimmed, seq, voiceCfg, options);
+          options?.onError?.(`Edge 神经语音暂不可用，已自动切换本地音色 (${msg})`);
+          this.speakViaSystem(cleanText, seq, voiceCfg, {
+            ...options,
+            preferredKeyword: extractEdgeVoiceKeyword(voiceCfg.edgeVoice),
+          });
         });
       return true;
     }
@@ -518,7 +590,7 @@ export class LocalSpeechSynthesizer {
           apiKey,
           model: voiceCfg.openaiModel,
           voice: voiceCfg.openaiVoice,
-          text: trimmed,
+          text: cleanText,
           speed: voiceCfg.rate,
         })
         .then((payload) => {
@@ -526,9 +598,12 @@ export class LocalSpeechSynthesizer {
             return;
           }
           if (payload) {
+            options?.onInfo?.(
+              `正在使用自定义 TTS：${voiceCfg.openaiVoice} (${voiceCfg.openaiModel})`,
+            );
             this.playAudioPayload(payload, seq, voiceCfg.volume, options);
           } else {
-            this.speakViaSystem(trimmed, seq, voiceCfg, options);
+            this.speakViaSystem(cleanText, seq, voiceCfg, options);
           }
         })
         .catch((err) => {
@@ -544,7 +619,13 @@ export class LocalSpeechSynthesizer {
     }
 
     // 3. Local OS Web Speech `speechSynthesis` (always works offline / in browser)
-    return this.speakViaSystem(trimmed, seq, voiceCfg, options);
+    return this.speakViaSystem(cleanText, seq, voiceCfg, {
+      ...options,
+      preferredKeyword:
+        voiceCfg.provider === "edge"
+          ? extractEdgeVoiceKeyword(voiceCfg.edgeVoice)
+          : null,
+    });
   }
 
   public stop(): void {

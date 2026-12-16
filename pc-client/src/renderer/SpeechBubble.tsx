@@ -66,16 +66,6 @@ const META_LEFT_STYLE: CSSProperties = {
   minWidth: 0,
 };
 
-const L1_BADGE_STYLE: CSSProperties = {
-  background: "rgba(52, 211, 153, 0.16)",
-  color: "var(--pet-success)",
-};
-
-const SYSTEM_BADGE_STYLE: CSSProperties = {
-  background: "rgba(148, 163, 184, 0.16)",
-  color: "var(--pet-text-muted)",
-};
-
 const ABORTED_BADGE_STYLE: CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
@@ -124,27 +114,6 @@ const THINKING_ROW_STYLE: CSSProperties = {
   alignItems: "center",
   gap: 8,
 };
-
-function getSourceLayerLabel(layer: SourceLayer): string {
-  switch (layer) {
-    case "L1":
-      return "L1";
-    case "L2":
-      return "L2";
-    case "system":
-      return "SYS";
-  }
-}
-
-function getSourceBadgeStyle(layer: SourceLayer): CSSProperties | undefined {
-  if (layer === "L1") {
-    return L1_BADGE_STYLE;
-  }
-  if (layer === "system") {
-    return SYSTEM_BADGE_STYLE;
-  }
-  return undefined;
-}
 
 function hasActiveTextSelection(): boolean {
   if (typeof window === "undefined" || typeof window.getSelection !== "function") {
@@ -278,9 +247,6 @@ export function SpeechBubble({
     notifyHover(false);
   }, [notifyHover]);
 
-  const effectiveBadgeLayer: SourceLayer | null =
-    sourceLayer ?? (showThinking ? "L2" : null);
-
   const classes = [
     "speech-bubble",
     isVisible ? "speech-bubble--visible" : "speech-bubble--hidden",
@@ -319,23 +285,12 @@ export function SpeechBubble({
       onMouseLeave={handleMouseLeave}
       onClick={handleBubbleClick}
     >
-      {(effectiveBadgeLayer !== null ||
-        showAbortedIndicator ||
+      {(showAbortedIndicator ||
         showThinking ||
         isStreaming ||
         canDismiss) && (
         <div className="speech-bubble__meta">
           <span style={META_LEFT_STYLE}>
-            {effectiveBadgeLayer !== null && (
-              <span
-                className="speech-bubble__badge"
-                style={getSourceBadgeStyle(effectiveBadgeLayer)}
-                data-testid="speech-bubble-layer"
-              >
-                {getSourceLayerLabel(effectiveBadgeLayer)}
-              </span>
-            )}
-
             {showThinking && (
               <span style={STATUS_HINT_STYLE}>思考中…</span>
             )}

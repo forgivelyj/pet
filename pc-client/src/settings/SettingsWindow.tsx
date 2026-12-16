@@ -102,6 +102,7 @@ export function SettingsWindow({
     listSystemVoices(),
   );
   const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [voicePreviewInfo, setVoicePreviewInfo] = useState<string | null>(null);
   const [voicePreviewMsg, setVoicePreviewMsg] = useState<string | null>(null);
   const previewSynthRef = useRef<LocalSpeechSynthesizer | null>(null);
 
@@ -172,9 +173,10 @@ export function SettingsWindow({
       return;
     }
     setVoicePreviewMsg(null);
+    setVoicePreviewInfo(null);
     const voiceCfg: PetVoiceSettings = { ...voice, enabled: true };
     const started = previewSynthRef.current.speak(
-      "喵呜~ 铲屎官好呀，今天也要元气满满哦！",
+      "喵呜，铲屎官好呀，今天也要元气满满哦！🐟♥",
       {
         voiceOverride: voiceCfg,
         fallbackLlmOverride: {
@@ -183,6 +185,7 @@ export function SettingsWindow({
         },
         onStart: () => setPreviewPlaying(true),
         onEnd: () => setPreviewPlaying(false),
+        onInfo: (info) => setVoicePreviewInfo(info),
         onError: (msg) => setVoicePreviewMsg(msg),
       },
     );
@@ -200,6 +203,7 @@ export function SettingsWindow({
   const updateVoice = (patch: Partial<PetVoiceSettings>) => {
     setVoice((prev) => ({ ...prev, ...patch }));
     setVoicePreviewMsg(null);
+    setVoicePreviewInfo(null);
   };
 
   const hasApiKey = llmApiKey.trim().length > 0;
@@ -545,6 +549,12 @@ export function SettingsWindow({
                   {Math.round(voice.volume * 100)}%
                 </span>
               </label>
+
+              {voicePreviewInfo && (
+                <div className="settings-banner is-success" role="status">
+                  🔊 {voicePreviewInfo}
+                </div>
+              )}
 
               {voicePreviewMsg && (
                 <div className="settings-banner is-error" role="status">

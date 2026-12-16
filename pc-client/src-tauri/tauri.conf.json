@@ -15,8 +15,8 @@
       {
         "label": "main",
         "title": "AI Desktop Pet",
-        "width": 280,
-        "height": 310,
+        "width": 340,
+        "height": 400,
         "resizable": false,
         "decorations": false,
         "transparent": true,

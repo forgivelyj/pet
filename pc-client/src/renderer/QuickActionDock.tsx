@@ -222,7 +222,7 @@ export function QuickActionDock({
             ref={inputRef}
             type="text"
             className="quick-chat-bar__input"
-            placeholder="和桌宠聊点什么… (Enter 发送 / Esc 收起)"
+            placeholder="和猫咪聊点什么… (Enter 发送)"
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}

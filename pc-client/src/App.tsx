@@ -1556,12 +1556,12 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const canvasWidth = isDebugPanelOpen
     ? COMPACT_CANVAS_WIDTH
     : tauriBridge.isTauriRuntime()
-      ? 184
+      ? 164
       : DEFAULT_PET_CANVAS_WIDTH;
   const canvasHeight = isDebugPanelOpen
     ? COMPACT_CANVAS_HEIGHT
     : tauriBridge.isTauriRuntime()
-      ? 172
+      ? 154
       : DEFAULT_PET_CANVAS_HEIGHT;
 
   return (
@@ -1750,7 +1750,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             onClick={handleMenuPetHead}
           >
             <span>摸摸头</span>
-            <span className="context-menu__shortcut">L1</span>
+            <span className="context-menu__shortcut">🫶</span>
           </button>
 
           <button
