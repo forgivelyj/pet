@@ -1152,10 +1152,11 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
                     } else if last_move_time.is_none() {
                         last_move_time = Some(now);
                     } else if let Some(t) = last_move_time {
-                        if now.duration_since(t) >= Duration::from_millis(600) {
+                        if now.duration_since(t) >= Duration::from_millis(350) {
                             interaction.set_drag_active(false);
                             last_move_time = None;
                             shake.reset();
+                            let _ = app.emit(EVENT_WINDOW_DRAG_ENDED, ());
                         }
                     }
                 }

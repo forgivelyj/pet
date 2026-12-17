@@ -2073,13 +2073,34 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     triggerFlailEscapeAndPeek,
   ]);
 
-  // Safety auto-clear for isDraggingPet in non-Tauri browser preview
+  // Safety auto-clear for isDraggingPet:
+  // - In any runtime (including Tauri), if the user releases the mouse or moves with
+  //   left button unpressed, immediately clear isDraggingPet so it can never get stuck.
+  // - In non-Tauri browser preview (no native drag-end event), also auto-clear after 900ms.
   useEffect(() => {
-    if (!isDraggingPet || tauriBridge.isTauriRuntime()) {
+    if (!isDraggingPet) {
       return;
     }
-    const timer = window.setTimeout(() => setIsDraggingPet(false), 900);
-    return () => window.clearTimeout(timer);
+    const clearDrag = () => setIsDraggingPet(false);
+    const handlePointerMoveGuard = (event: PointerEvent) => {
+      if ((event.buttons & 1) === 0) {
+        setIsDraggingPet(false);
+      }
+    };
+    window.addEventListener("pointerup", clearDrag);
+    window.addEventListener("mouseup", clearDrag);
+    window.addEventListener("pointermove", handlePointerMoveGuard);
+    const timer = tauriBridge.isTauriRuntime()
+      ? null
+      : window.setTimeout(clearDrag, 900);
+    return () => {
+      window.removeEventListener("pointerup", clearDrag);
+      window.removeEventListener("mouseup", clearDrag);
+      window.removeEventListener("pointermove", handlePointerMoveGuard);
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
   }, [isDraggingPet]);
 
   const handleHtmlDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
