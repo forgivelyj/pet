@@ -46,6 +46,8 @@ pub const EVENT_ROAM_EDGE_HIT: &str = "pet://roam_edge_hit";
 pub const EVENT_WINDOW_PERCH_CHANGED: &str = "pet://window_perch_changed";
 /// Event emitted when the user drops the pet onto the bottom, left, or right screen edge.
 pub const EVENT_SCREEN_EDGE_DOCKED: &str = "pet://screen_edge_docked";
+/// Event emitted during Fish Tease Mode as the cat chases or catches the user's cursor.
+pub const EVENT_FISH_CHASE_STATE: &str = "pet://fish_chase_state";
 
 /// Managed state tracking whether the user locked click-through mode via the system tray.
 #[derive(Default)]
@@ -102,6 +104,7 @@ impl HitRect {
 pub struct OverlayInteractionState {
     rects: Mutex<Vec<HitRect>>,
     drag_active: AtomicBool,
+    fish_tease_active: AtomicBool,
     roam_vx: Mutex<f64>,
     glide_generation: AtomicU64,
 }
@@ -111,6 +114,7 @@ impl Default for OverlayInteractionState {
         Self {
             rects: Mutex::new(Vec::new()),
             drag_active: AtomicBool::new(false),
+            fish_tease_active: AtomicBool::new(false),
             roam_vx: Mutex::new(0.0),
             glide_generation: AtomicU64::new(0),
         }
@@ -141,12 +145,25 @@ impl OverlayInteractionState {
         self.drag_active.store(active, Ordering::SeqCst);
         if active {
             self.set_roam_vx(0.0);
+            self.set_fish_tease_active(false);
             self.cancel_glide();
         }
     }
 
     pub fn is_drag_active(&self) -> bool {
         self.drag_active.load(Ordering::SeqCst)
+    }
+
+    pub fn set_fish_tease_active(&self, active: bool) {
+        self.fish_tease_active.store(active, Ordering::SeqCst);
+        if active {
+            self.set_roam_vx(0.0);
+            self.cancel_glide();
+        }
+    }
+
+    pub fn is_fish_tease_active(&self) -> bool {
+        self.fish_tease_active.load(Ordering::SeqCst)
     }
 
     pub fn next_glide_gen(&self) -> u64 {
@@ -614,8 +631,12 @@ fn glide_window_to(
             let eased = if sprint_curve {
                 // Immediate brisk takeoff accelerating into a sprint off-screen
                 t * (0.45 + 0.55 * t)
+            } else if duration_ms >= 700 {
+                // Smooth gentle ease-in/out with steady cruising middle for natural walking emergence
+                let smooth = t * t * (3.0 - 2.0 * t);
+                0.65 * t + 0.35 * smooth
             } else {
-                // Smooth easeOutCubic for docking, peeking, and returning
+                // Smooth easeOutCubic for docking, peeking, and short hops
                 1.0 - (1.0 - t).powi(3)
             };
             let nx = start_pos.x + ((dx as f64) * eased).round() as i32;
@@ -698,11 +719,12 @@ fn move_to_screen_edge(
             (mon_right - win_w - 16.0 * scale).round() as i32
         }
     } else {
-        // Edge-peek: press the cat's actual silhouette edge flush against the screen border
+        // Edge-peek: tuck proportionally by `ratio` (e.g. 0.44 = half-head peek, 0.04 = full peek flush at edge)
+        let extra_tuck = (ratio - 0.04).max(0.0) * (sprite_half_logical * 1.9 * scale);
         if resolved_side == "left" {
-            (mon_left - sprite_left_rel - 2.0 * scale).round() as i32
+            (mon_left - sprite_left_rel - 2.0 * scale - extra_tuck).round() as i32
         } else {
-            (mon_right - sprite_right_rel + 2.0 * scale).round() as i32
+            (mon_right - sprite_right_rel + 2.0 * scale + extra_tuck).round() as i32
         }
     };
 
@@ -711,14 +733,167 @@ fn move_to_screen_edge(
     Ok(resolved_side.to_string())
 }
 
-/// Spawns a smooth 60Hz native window-roaming thread (sleeps when velocity is 0).
+#[derive(Clone, Debug, Serialize)]
+struct FishChaseStatePayload {
+    chasing: bool,
+    facing: i32,
+    caught: bool,
+}
+
+/// Toggles Fish Tease Mode (the cat actively chases the user's desktop cursor like a dangling fish treat).
+#[tauri::command]
+fn set_fish_tease_mode(
+    app: AppHandle,
+    interaction_state: State<'_, OverlayInteractionState>,
+    perch_state: State<'_, WindowPerchState>,
+    enabled: bool,
+) -> Result<(), String> {
+    interaction_state.set_fish_tease_active(enabled);
+    if enabled && perch_state.clear_active() {
+        let _ = app.emit(
+            EVENT_WINDOW_PERCH_CHANGED,
+            window_perch::WindowPerchChangedPayload {
+                perched: false,
+                window_title: None,
+            },
+        );
+    }
+    if !enabled {
+        let _ = app.emit(
+            EVENT_FISH_CHASE_STATE,
+            FishChaseStatePayload {
+                chasing: false,
+                facing: 1,
+                caught: false,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Spawns a smooth 60Hz native window-roaming & Fish Tease cursor-chase thread.
 fn spawn_smooth_roam_mover(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last_tick = Instant::now();
         let mut accum_px: f64 = 0.0;
+        let mut chase_accum_x: f64 = 0.0;
+        let mut chase_accum_y: f64 = 0.0;
+        let mut last_chasing = false;
+        let mut last_chase_facing: i32 = 1;
+        let mut caught_emitted = false;
 
         loop {
             let interaction = app.state::<OverlayInteractionState>();
+
+            if interaction.is_fish_tease_active() && !interaction.is_drag_active() {
+                std::thread::sleep(Duration::from_millis(16));
+                let now = Instant::now();
+                let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+                last_tick = now;
+
+                let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                    continue;
+                };
+                if !window.is_visible().unwrap_or(false) {
+                    continue;
+                }
+                let Ok(cursor) = window.cursor_position() else {
+                    continue;
+                };
+                let Ok(Some(monitor)) = window.current_monitor() else {
+                    continue;
+                };
+                let Ok(pos) = window.outer_position() else {
+                    continue;
+                };
+
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let cat_box = interaction.get_cat_visual_box();
+                let cat_cx = pos.x as f64 + (cat_box.left + cat_box.width * 0.5) * scale;
+                let cat_cy = pos.y as f64 + (cat_box.top + cat_box.height * 0.5) * scale;
+                let dx = cursor.x - cat_cx;
+                let dy = cursor.y - cat_cy;
+                let dist = dx.hypot(dy);
+                let stop_radius = 54.0 * scale;
+                let reset_radius = 105.0 * scale;
+
+                if dist > reset_radius {
+                    caught_emitted = false;
+                }
+
+                if dist > stop_radius {
+                    let facing = if dx >= 0.0 { 1 } else { -1 };
+                    // Ease speed down smoothly as the cat approaches the dangling fish
+                    let speed_factor = ((dist - stop_radius) / (110.0 * scale)).clamp(0.32, 1.0);
+                    let speed_px_per_sec = 220.0 * scale * speed_factor;
+                    chase_accum_x += (dx / dist) * speed_px_per_sec * dt;
+                    chase_accum_y += (dy / dist) * speed_px_per_sec * dt;
+                    let step_x = chase_accum_x.trunc() as i32;
+                    let step_y = chase_accum_y.trunc() as i32;
+                    chase_accum_x -= step_x as f64;
+                    chase_accum_y -= step_y as f64;
+
+                    let work = monitor.work_area();
+                    let min_x = work.position.x - (cat_box.left * scale).round() as i32;
+                    let max_x = work.position.x + work.size.width as i32
+                        - ((cat_box.left + cat_box.width) * scale).round() as i32;
+                    let min_y = work.position.y - (cat_box.top * scale).round() as i32;
+                    let max_y = work.position.y + work.size.height as i32
+                        - ((cat_box.top + cat_box.height) * scale).round() as i32;
+
+                    let nx = (pos.x + step_x).clamp(min_x, max_x.max(min_x));
+                    let ny = (pos.y + step_y).clamp(min_y, max_y.max(min_y));
+                    if nx != pos.x || ny != pos.y {
+                        let _ = window.set_position(PhysicalPosition::new(nx, ny));
+                    }
+
+                    if !last_chasing || last_chase_facing != facing {
+                        last_chasing = true;
+                        last_chase_facing = facing;
+                        let _ = app.emit(
+                            EVENT_FISH_CHASE_STATE,
+                            FishChaseStatePayload {
+                                chasing: true,
+                                facing,
+                                caught: false,
+                            },
+                        );
+                    }
+                } else {
+                    chase_accum_x = 0.0;
+                    chase_accum_y = 0.0;
+                    let should_emit_catch = last_chasing && !caught_emitted;
+                    if last_chasing || should_emit_catch {
+                        last_chasing = false;
+                        if should_emit_catch {
+                            caught_emitted = true;
+                        }
+                        let _ = app.emit(
+                            EVENT_FISH_CHASE_STATE,
+                            FishChaseStatePayload {
+                                chasing: false,
+                                facing: last_chase_facing,
+                                caught: should_emit_catch,
+                            },
+                        );
+                    }
+                }
+                continue;
+            } else if last_chasing {
+                last_chasing = false;
+                caught_emitted = false;
+                chase_accum_x = 0.0;
+                chase_accum_y = 0.0;
+                let _ = app.emit(
+                    EVENT_FISH_CHASE_STATE,
+                    FishChaseStatePayload {
+                        chasing: false,
+                        facing: last_chase_facing,
+                        caught: false,
+                    },
+                );
+            }
+
             let vx = interaction.get_roam_vx();
 
             if vx.abs() < 0.1 || interaction.is_drag_active() {
@@ -824,8 +999,9 @@ fn try_snap_perch_to_nearby_window(
     let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
     let edge_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
     if (paw_bottom_y - work_bottom).abs() <= edge_snap_px || paw_bottom_y > work_bottom {
-        // Align the cat's clinging front paws (~88% down the perch sprite) right onto the bottom edge
-        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.88).round() as i32;
+        // Align the cat's chest/hind-paw resting line (~80% down the perch sprite) flush onto the bottom edge
+        // so the belly rests snugly on the rim while the two front paws drape naturally over it
+        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.80).round() as i32;
         let max_y = mon_pos.y + mon_size.height as i32 - (cat_top_px + (32.0 * scale).round() as i32);
         let perch_y = (work_bottom - clinging_paw_y).clamp(mon_pos.y, max_y.max(mon_pos.y));
         let target = window_perch::PerchTarget {
@@ -1538,6 +1714,7 @@ pub fn run() {
             move_window_by,
             set_roam_velocity,
             move_to_screen_edge,
+            set_fish_tease_mode,
             set_window_perch_enabled,
             detach_window_perch,
             try_perch_on_nearby_window,

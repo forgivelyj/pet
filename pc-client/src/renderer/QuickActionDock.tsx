@@ -42,6 +42,9 @@ export interface QuickActionDockProps {
   onToggleSleep: () => void;
   /** Feed the pet a fish treat for a playful animation & reaction. */
   onFeedFish?: () => void;
+  /** Fish Tease Mode: cat chases the user's cursor like a dangling dried fish. */
+  isFishTeaseMode?: boolean;
+  onToggleFishTease?: () => void;
   /** Active NOVA costume preset & direct selector for the dock wardrobe icon. */
   activeCostumePreset?: PetCostumePreset;
   onSelectCostumePreset?: (preset: Exclude<PetCostumePreset, "custom">) => void;
@@ -303,6 +306,8 @@ export function QuickActionDock({
   isSleepy,
   onToggleSleep,
   onFeedFish,
+  isFishTeaseMode = false,
+  onToggleFishTease,
   activeCostumePreset = "classic",
   onSelectCostumePreset,
   onOpenPanel,
@@ -310,17 +315,26 @@ export function QuickActionDock({
 }: QuickActionDockProps): ReactElement {
   const [text, setText] = useState("");
   const [isWardrobeOpen, setIsWardrobeOpen] = useState(false);
+  const [isFishMenuOpen, setIsFishMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isChatOpen) {
       setIsWardrobeOpen(false);
+      setIsFishMenuOpen(false);
       inputRef.current?.focus();
     }
   }, [isChatOpen]);
 
   const isBusy = isStreaming || isSpeaking;
-  const isShown = visible || isChatOpen || isWardrobeOpen || isRecording || isBusy;
+  const isShown =
+    visible ||
+    isChatOpen ||
+    isWardrobeOpen ||
+    isFishMenuOpen ||
+    isFishTeaseMode ||
+    isRecording ||
+    isBusy;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -389,13 +403,27 @@ export function QuickActionDock({
           </button>
         )}
 
-        {onFeedFish && (
+        {(onFeedFish || onToggleFishTease) && (
           <button
             type="button"
-            className="quick-dock__btn"
-            onClick={onFeedFish}
-            title="投喂小鱼干"
-            aria-label="投喂小鱼干"
+            className={`quick-dock__btn${isFishTeaseMode || isFishMenuOpen ? " is-active" : ""}`}
+            onClick={() => {
+              if (isChatOpen) {
+                onCloseChat();
+              }
+              setIsWardrobeOpen(false);
+              if (isFishTeaseMode && onToggleFishTease) {
+                setIsFishMenuOpen(false);
+                onToggleFishTease();
+              } else if (onToggleFishTease && onFeedFish) {
+                setIsFishMenuOpen((prev) => !prev);
+              } else {
+                onFeedFish?.();
+              }
+            }}
+            title={isFishTeaseMode ? "结束逗猫追跑" : "小鱼干（投喂 / 逗猫）"}
+            aria-label={isFishTeaseMode ? "结束逗猫追跑" : "小鱼干"}
+            aria-pressed={isFishTeaseMode || isFishMenuOpen}
             data-testid="quick-feed-btn"
           >
             <DockIcon name="fish" />
@@ -410,6 +438,7 @@ export function QuickActionDock({
               if (isChatOpen) {
                 onCloseChat();
               }
+              setIsFishMenuOpen(false);
               setIsWardrobeOpen((prev) => !prev);
             }}
             title="切换装扮"
@@ -424,7 +453,11 @@ export function QuickActionDock({
         <button
           type="button"
           className={`quick-dock__btn${isSleepy ? " is-active" : ""}`}
-          onClick={onToggleSleep}
+          onClick={() => {
+            setIsWardrobeOpen(false);
+            setIsFishMenuOpen(false);
+            onToggleSleep();
+          }}
           title={isSleepy ? "唤醒猫咪" : "小憩 · 免打扰"}
           aria-label={isSleepy ? "唤醒猫咪" : "小憩 · 免打扰"}
           aria-pressed={isSleepy}
@@ -438,6 +471,7 @@ export function QuickActionDock({
           className="quick-dock__btn"
           onClick={() => {
             setIsWardrobeOpen(false);
+            setIsFishMenuOpen(false);
             onOpenPanel();
           }}
           title="设置"
@@ -447,6 +481,39 @@ export function QuickActionDock({
           <DockIcon name="settings" />
         </button>
       </div>
+
+      {isFishMenuOpen && onFeedFish && onToggleFishTease && (
+        <div
+          className="quick-costume-bar"
+          role="group"
+          aria-label="小鱼干互动"
+          data-testid="quick-fish-bar"
+          data-pet-interactive="true"
+        >
+          <button
+            type="button"
+            className="quick-costume-bar__pill"
+            data-testid="dock-fish-feed"
+            onClick={() => {
+              setIsFishMenuOpen(false);
+              onFeedFish();
+            }}
+          >
+            喂小鱼干
+          </button>
+          <button
+            type="button"
+            className={`quick-costume-bar__pill${isFishTeaseMode ? " is-active" : ""}`}
+            data-testid="dock-fish-tease"
+            onClick={() => {
+              setIsFishMenuOpen(false);
+              onToggleFishTease();
+            }}
+          >
+            逗猫追跑
+          </button>
+        </div>
+      )}
 
       {isWardrobeOpen && onSelectCostumePreset && (
         <div

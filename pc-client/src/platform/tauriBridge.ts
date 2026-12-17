@@ -24,6 +24,7 @@ export const PET_PLATFORM_EVENTS = {
   ROAM_EDGE_HIT: "pet://roam_edge_hit",
   WINDOW_PERCH_CHANGED: "pet://window_perch_changed",
   SCREEN_EDGE_DOCKED: "pet://screen_edge_docked",
+  FISH_CHASE_STATE: "pet://fish_chase_state",
 } as const;
 
 export type PetPlatformEventName =
@@ -33,6 +34,13 @@ export type PetPlatformEventName =
 /** Payload emitted when the user drops the pet against the bottom, left, or right screen edge. */
 export interface ScreenEdgeDockedPayload {
   edge: "bottom" | "left" | "right";
+}
+
+/** Payload emitted during Fish Tease Mode as the cat chases or catches the cursor. */
+export interface FishChaseStatePayload {
+  chasing: boolean;
+  facing: number;
+  caught: boolean;
 }
 
 /** Payload emitted when a native OS drag gesture ends. */
@@ -556,6 +564,19 @@ export async function moveToScreenEdge(
   }
 }
 
+/** Enables or disables Fish Tease Mode (60Hz Rust cursor chasing). */
+export async function setFishTeaseMode(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("set_fish_tease_mode", { enabled });
+  } catch {
+    // ignore
+  }
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
@@ -566,6 +587,7 @@ export const tauriBridge = {
   moveWindowBy,
   setRoamVelocity,
   moveToScreenEdge,
+  setFishTeaseMode,
   setWindowPerchEnabled,
   detachWindowPerch,
   tryPerchOnNearbyWindow,

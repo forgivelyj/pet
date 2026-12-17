@@ -64,7 +64,18 @@ const DRAG_THRESHOLD_PX = 5;
 const MAX_DPR = 3;
 const PAT_RIPPLE_DURATION_SEC = 0.48;
 
-export type PetBodyZone = "head" | "ears" | "belly" | "paws" | "hind_paws" | "bell" | "tail";
+export type PetBodyZone =
+  | "head"
+  | "ears"
+  | "eye_left"
+  | "eye_right"
+  | "nose"
+  | "mouth"
+  | "belly"
+  | "paws"
+  | "hind_paws"
+  | "bell"
+  | "tail";
 
 export interface PetEdgePeekState {
   side: "left" | "right" | "bottom";
@@ -98,12 +109,16 @@ export interface PetCanvasProps {
   isPerched?: boolean;
   /** Two-stage sleep state: `"drowsy"` (sitting nodding off) -> `"deep"` (lying asleep). */
   sleepStage?: "awake" | "drowsy" | "deep";
+  /** Multi-beat Moon-mode sleep transition phase (gradual eye close -> undress wiggle). */
+  sleepPhase?: "none" | "closing_eyes" | "undressing";
   /** Selected lying deep-sleep pose (`"curl"` or `"loaf"`). */
   deepSleepPose?: DeepSleepPose;
   /** Horizontal facing direction (`1` = default right, `-1` = mirrored left). */
   facingDir?: -1 | 1;
   /** Continuous walk gait phase in radians (Phase 2 + Phase 3). */
   walkPhaseRad?: number;
+  /** Walk leg cadence in rad/s (default 6.0 for calm stroll, ~8.6 for escape sprint). */
+  walkCadence?: number;
   /** Monotonic counter incremented when user feeds the pet a fish treat. */
   feedTriggerKey?: number;
   /** Logical CSS width in pixels (defaults to 220). */
@@ -353,6 +368,10 @@ export function hitTestPetCharacter(
 
   let zone: PetBodyZone | null = null;
   if (inSpriteBounds || inHeadRegion || inCollar) {
+    const sittingSpriteSize = g.unit * 0.8;
+    const snx = (lx * facingDir) / sittingSpriteSize + 0.5;
+    const sny = ly / sittingSpriteSize + 0.49;
+
     if (
       Math.abs(lx) <= g.unit * 0.11 &&
       ly >= g.unit * 0.02 &&
@@ -361,18 +380,30 @@ export function hitTestPetCharacter(
       zone = "bell";
     } else if (lx * facingDir >= g.unit * 0.17 && ly >= g.unit * 0.05) {
       zone = "tail";
-    } else if (ly >= g.unit * 0.26 && Math.abs(lx) <= g.unit * 0.14) {
+    } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.13) {
       zone = "paws";
-    } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.30) {
+    } else if (ly >= g.unit * 0.22 && Math.abs(lx) <= g.unit * 0.28) {
       zone = "hind_paws";
-    } else if (ly >= g.unit * 0.12) {
+    } else if (ly >= g.unit * 0.11) {
       zone = "belly";
     } else if (
-      ly <= -g.unit * 0.2 &&
+      ly <= -g.unit * 0.18 &&
       Math.abs(lx) >= g.unit * 0.09 &&
       Math.abs(lx) <= spriteHalf * 0.94
     ) {
       zone = "ears";
+    } else if (Math.hypot((snx - 0.355) / 0.085, (sny - 0.365) / 0.075) <= 1.0) {
+      zone = "eye_left";
+    } else if (Math.hypot((snx - 0.598) / 0.085, (sny - 0.365) / 0.075) <= 1.0) {
+      zone = "eye_right";
+    } else if (Math.hypot((snx - 0.478) / 0.052, (sny - 0.425) / 0.045) <= 1.0) {
+      zone = "nose";
+    } else if (
+      Math.abs(snx - 0.478) <= 0.135 &&
+      sny >= 0.445 &&
+      sny <= 0.525
+    ) {
+      zone = "mouth";
     } else {
       zone = "head";
     }
@@ -1325,6 +1356,12 @@ function drawPetFrame(
     tailFlickSec: number;
     pawShakeSec: number;
     hindJumpSec: number;
+    winkSide: "left" | "right" | null;
+    winkSec: number;
+    noseScrunchSec: number;
+    whiskerTwitchSec: number;
+    drowsyEyelidProgress: number;
+    undressShimmerSec: number;
     isBottomEdgePeek?: boolean;
     sprite: CanvasImageSource | null;
     prevSprite: CanvasImageSource | null;
@@ -1440,6 +1477,17 @@ function drawPetFrame(
   const hindJumpScaleX = 1 - hindJumpArc * 0.03;
   const hindJumpScaleY = 1 + hindJumpArc * 0.055;
 
+  // Gentle nose-scrunch recoil ("皱鼻子") & Moon-mode undress wiggle
+  const noseNorm = clamp(options.noseScrunchSec / 0.65, 0, 1);
+  const noseLiftY = noseNorm > 0 ? -Math.sin((1 - noseNorm) * Math.PI) * 3.0 : 0;
+  const undressNorm = clamp(options.undressShimmerSec / 0.95, 0, 1);
+  const undressSwayRad =
+    undressNorm > 0
+      ? Math.sin((1 - undressNorm) * Math.PI * 5.0) *
+        Math.sin((1 - undressNorm) * Math.PI) *
+        0.07
+      : 0;
+
   // Anchor breathing scale near the paws so the feet stay planted while the chest rises naturally
   const finalScaleX = body.scaleX * dragStretchX * walkSquashX * earPerkScaleX * hindJumpScaleX;
   const finalScaleY = body.scaleY * dragStretchY * walkSquashY * earPerkScaleY * hindJumpScaleY;
@@ -1455,7 +1503,8 @@ function drawPetFrame(
       walkBobY +
       breathAnchorCompY +
       pawShakeLiftY +
-      hindJumpLiftY,
+      hindJumpLiftY +
+      noseLiftY,
   );
   ctx.rotate(
     body.rotationRad +
@@ -1463,7 +1512,8 @@ function drawPetFrame(
       options.idleTiltRad +
       walkRollRad +
       earPerkTiltRad +
-      pawShakeTiltRad,
+      pawShakeTiltRad +
+      undressSwayRad,
   );
   ctx.scale(finalScaleX, finalScaleY);
 
@@ -1485,8 +1535,9 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. 2D Layered chibi cow-cat (articulated 60fps walk rig OR animated tail + expression sprite)
-    const spriteSize = g.unit * 0.90;
+    // 2s-b. 2D Layered chibi cat — balanced scale so sitting matches lifted/perched proportions
+    const poseScaleFactor = options.costumeMode === "sitting" ? 0.80 : 0.92;
+    const spriteSize = g.unit * poseScaleFactor;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
     const drawX = -spriteSize * 0.5 + parallaxX * options.facingDir;
@@ -1740,6 +1791,137 @@ function drawPetFrame(
         );
       }
       ctx.restore();
+    }
+    // Layer 6b-2: Facial micro-interactions (single-eye wink, gradual sleep eyelids, nose scrunch, whisker twitch)
+    if (options.costumeMode === "sitting") {
+      // 1) Gradual Moon-mode eyelid closing (0 -> 1) lowering velvety dark fur lids over both eyes
+      const lidP = clamp(options.drowsyEyelidProgress, 0, 1);
+      if (lidP > 0.02) {
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        for (const eyeNx of [0.355, 0.598]) {
+          const ex = drawX + spriteSize * eyeNx;
+          const ey = drawY + spriteSize * 0.365;
+          const rx = spriteSize * 0.072;
+          const ry = spriteSize * 0.068;
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+          ctx.clip();
+          const lidBottom = ey - ry + ry * 2.08 * lidP;
+          ctx.fillStyle = "#2b241f";
+          ctx.fillRect(ex - rx - 2, ey - ry - 2, rx * 2 + 4, Math.max(0, lidBottom - (ey - ry - 2)));
+          // Soft curved lash edge at the lowering eyelid rim
+          ctx.strokeStyle = "#16110e";
+          ctx.lineWidth = Math.max(1.4, spriteSize * 0.015);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(ex - rx * 0.92, lidBottom - 0.5);
+          ctx.quadraticCurveTo(ex, lidBottom + ry * 0.24 * lidP, ex + rx * 0.92, lidBottom - 0.5);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // 2) Single-eye wink when clicking left or right eye
+      const winkNorm = clamp(options.winkSec / 0.6, 0, 1);
+      if (winkNorm > 0 && options.winkSide) {
+        const winkEnv = Math.sin((1 - winkNorm) * Math.PI);
+        const eyeNx = options.winkSide === "left" ? 0.355 : 0.598;
+        const ex = drawX + spriteSize * eyeNx;
+        const ey = drawY + spriteSize * 0.365;
+        const rx = spriteSize * 0.073;
+        const ry = spriteSize * 0.069;
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.globalAlpha = clamp(winkEnv * 1.35, 0, 1);
+        ctx.fillStyle = "#2b241f";
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Cute curved happy wink arc
+        ctx.strokeStyle = "#15100d";
+        ctx.lineWidth = Math.max(1.8, spriteSize * 0.018);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(ex - rx * 0.78, ey + ry * 0.14);
+        ctx.quadraticCurveTo(ex, ey - ry * 0.42, ex + rx * 0.78, ey + ry * 0.14);
+        ctx.stroke();
+        // Tiny golden wink sparkle at outer corner
+        ctx.fillStyle = "rgba(243, 213, 128, 0.92)";
+        drawFourPointStar(
+          ctx,
+          ex + (options.winkSide === "left" ? -rx * 1.15 : rx * 1.15),
+          ey - ry * 0.55,
+          3.2 * winkEnv,
+          1.0 * winkEnv,
+        );
+        ctx.restore();
+      }
+
+      // 3) Nose scrunch ("皱鼻子") when clicking the pink nose
+      if (noseNorm > 0) {
+        const scrunchEnv = Math.sin((1 - noseNorm) * Math.PI);
+        const scrunchWave = Math.sin((1 - noseNorm) * Math.PI * 4.5) * scrunchEnv;
+        const nx = drawX + spriteSize * 0.478;
+        const ny = drawY + spriteSize * 0.422 - Math.abs(scrunchWave) * 2.2;
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = `rgba(58, 42, 34, ${(scrunchEnv * 0.85).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.3, spriteSize * 0.012);
+        ctx.lineCap = "round";
+        // Two cute crinkle ticks on either side of the nose bridge
+        for (const side of [-1, 1] as const) {
+          ctx.beginPath();
+          ctx.moveTo(nx + side * spriteSize * 0.032, ny - spriteSize * 0.018);
+          ctx.quadraticCurveTo(
+            nx + side * spriteSize * 0.048,
+            ny - spriteSize * 0.008 + scrunchWave * 1.2,
+            nx + side * spriteSize * 0.036,
+            ny + spriteSize * 0.006,
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 4) Animated whisker twitch ("胡子动") when clicking the mouth/muzzle
+      const whiskerNorm = clamp(options.whiskerTwitchSec / 0.75, 0, 1);
+      if (whiskerNorm > 0) {
+        const wEnv = Math.sin((1 - whiskerNorm) * Math.PI);
+        const wWave = Math.sin((1 - whiskerNorm) * Math.PI * 7.0) * wEnv;
+        const my = drawY + spriteSize * 0.445;
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = `rgba(246, 239, 226, ${(wEnv * 0.88).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.35, spriteSize * 0.011);
+        ctx.lineCap = "round";
+        for (const side of [-1, 1] as const) {
+          const rootX = drawX + spriteSize * (side < 0 ? 0.28 : 0.68);
+          for (const row of [-1, 0, 1] as const) {
+            const baseAngle = row * 0.18 + wWave * (0.14 + row * 0.03) * side;
+            const len = spriteSize * (row === 0 ? 0.15 : 0.13);
+            const ry = my + row * spriteSize * 0.022;
+            const endX = rootX + side * Math.cos(baseAngle) * len;
+            const endY = ry + Math.sin(baseAngle) * len + wWave * 2.4;
+            ctx.beginPath();
+            ctx.moveTo(rootX, ry);
+            ctx.quadraticCurveTo(
+              rootX + side * len * 0.5,
+              ry - 1.5 + wWave * 1.4,
+              endX,
+              endY,
+            );
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
     }
     // Layer 6c: Vintage antique-gold paw-shake flick arcs ("甩爪子")
     if (pawShakeEnv > 0.04) {
@@ -2274,9 +2456,11 @@ export function PetCanvas({
   isWalking = false,
   isPerched = false,
   sleepStage = "awake",
+  sleepPhase = "none",
   deepSleepPose = "curl",
   facingDir = 1,
   walkPhaseRad = 0,
+  walkCadence = 6.0,
   feedTriggerKey = 0,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
@@ -2307,9 +2491,11 @@ export function PetCanvas({
     isWalking,
     isPerched,
     sleepStage,
+    sleepPhase,
     deepSleepPose,
     facingDir,
     walkPhaseRad,
+    walkCadence,
   });
   renderOptsRef.current = {
     dndMode,
@@ -2322,9 +2508,11 @@ export function PetCanvas({
     isWalking,
     isPerched,
     sleepStage,
+    sleepPhase,
     deepSleepPose,
     facingDir,
     walkPhaseRad,
+    walkCadence,
   };
 
   const sizeRef = useRef({ width, height });
@@ -2393,6 +2581,28 @@ export function PetCanvas({
   const tailFlickRef = useRef<number>(0);
   const pawShakeRef = useRef<number>(0);
   const hindJumpRef = useRef<number>(0);
+  const winkRef = useRef<{ side: "left" | "right" | null; remainingSec: number }>({
+    side: null,
+    remainingSec: 0,
+  });
+  const noseScrunchRef = useRef<number>(0);
+  const whiskerTwitchRef = useRef<number>(0);
+  const drowsyEyelidProgressRef = useRef<number>(0);
+  const undressShimmerRef = useRef<number>(0);
+
+  // Trigger cozy shimmer + wiggle when entering Moon-mode undressing transition
+  useEffect(() => {
+    if (sleepPhase === "undressing") {
+      undressShimmerRef.current = 0.95;
+      spawnParticles(width * 0.5, height * 0.44, [
+        { symbol: "✦", color: "#f3d580", size: 15 },
+        { symbol: "✦", color: "#fde047", size: 12 },
+        { symbol: "♪", color: "#d4af37", size: 14 },
+      ]);
+    } else if (sleepPhase === "none") {
+      undressShimmerRef.current = 0;
+    }
+  }, [height, sleepPhase, spawnParticles, width]);
 
   // Spawn fish treat + heart particles and trigger "耳朵起飞" ear flutter whenever user feeds the cat
   useEffect(() => {
@@ -2473,6 +2683,11 @@ export function PetCanvas({
         tailFlickRef.current > 0 ||
         pawShakeRef.current > 0 ||
         hindJumpRef.current > 0 ||
+        winkRef.current.remainingSec > 0 ||
+        noseScrunchRef.current > 0 ||
+        whiskerTwitchRef.current > 0 ||
+        undressShimmerRef.current > 0 ||
+        optsPeek.sleepPhase !== "none" ||
         blendProgress < 0.995 ||
         activeMicroKind !== "none" ||
         curFramePeek.activeAction !== "none";
@@ -2611,9 +2826,9 @@ export function PetCanvas({
 
       const frame = controller.step(dtSec);
 
-      // Advance 60fps continuous walk phase (1.18 strides/sec matching ~58 px/s desktop speed)
+      // Advance true 60fps continuous walk phase (calm 6.0 stroll / 8.6 sprint, zero 30Hz stepping)
       if (opts.isWalking) {
-        smoothWalkPhaseRad += dtSec * 7.4;
+        smoothWalkPhaseRad += dtSec * opts.walkCadence;
       } else {
         smoothWalkPhaseRad = 0;
       }
@@ -2676,13 +2891,19 @@ export function PetCanvas({
       const usingWalkVisual = walkRig !== null || walkSprite !== null;
       const usingPerchSprite = perchSprite !== null;
       const usingDeepSleepSprite = deepSleepSprite !== null;
+      const spriteEmotion: Emotion =
+        opts.sleepPhase === "closing_eyes" ? "idle" : effectiveEmotion;
       const nextSprite =
         dragSprite ??
         peekSprite ??
         walkSprite ??
         deepSleepSprite ??
         perchSprite ??
-        getCowCatSprite(effectiveEmotion, isBlinking, activeNativeOutfit);
+        getCowCatSprite(
+          spriteEmotion,
+          opts.sleepPhase === "closing_eyes" ? false : isBlinking,
+          activeNativeOutfit,
+        );
 
       const costumeMode: CostumeRenderMode = usingDeepSleepSprite
         ? "deep_sleep"
@@ -2769,6 +2990,35 @@ export function PetCanvas({
       if (hindJumpRef.current > 0) {
         hindJumpRef.current = Math.max(0, hindJumpRef.current - dtSec);
       }
+      if (winkRef.current.remainingSec > 0) {
+        winkRef.current.remainingSec = Math.max(0, winkRef.current.remainingSec - dtSec);
+        if (winkRef.current.remainingSec <= 0) {
+          winkRef.current.side = null;
+        }
+      }
+      if (noseScrunchRef.current > 0) {
+        noseScrunchRef.current = Math.max(0, noseScrunchRef.current - dtSec);
+      }
+      if (whiskerTwitchRef.current > 0) {
+        whiskerTwitchRef.current = Math.max(0, whiskerTwitchRef.current - dtSec);
+      }
+      if (undressShimmerRef.current > 0) {
+        undressShimmerRef.current = Math.max(0, undressShimmerRef.current - dtSec);
+      }
+      if (opts.sleepPhase === "closing_eyes") {
+        drowsyEyelidProgressRef.current = clamp(
+          drowsyEyelidProgressRef.current + dtSec / 1.45,
+          0,
+          1,
+        );
+      } else if (opts.sleepPhase === "undressing") {
+        drowsyEyelidProgressRef.current = 1;
+      } else {
+        drowsyEyelidProgressRef.current = Math.max(
+          0,
+          drowsyEyelidProgressRef.current - dtSec * 3.5,
+        );
+      }
 
       drawPetFrame(ctx, logicalW, logicalH, frame, {
         dndMode: opts.dndMode,
@@ -2792,6 +3042,12 @@ export function PetCanvas({
         tailFlickSec: tailFlickRef.current,
         pawShakeSec: pawShakeRef.current,
         hindJumpSec: hindJumpRef.current,
+        winkSide: winkRef.current.side,
+        winkSec: winkRef.current.remainingSec,
+        noseScrunchSec: noseScrunchRef.current,
+        whiskerTwitchSec: whiskerTwitchRef.current,
+        drowsyEyelidProgress: drowsyEyelidProgressRef.current,
+        undressShimmerSec: undressShimmerRef.current,
         isBottomEdgePeek,
         sprite: nextSprite ?? activeSprite,
         prevSprite,
@@ -3029,6 +3285,15 @@ export function PetCanvas({
           pawShakeRef.current = 0.65;
         } else if (zone === "hind_paws") {
           hindJumpRef.current = 0.62;
+        } else if (zone === "eye_left" || zone === "eye_right") {
+          winkRef.current = {
+            side: zone === "eye_left" ? "left" : "right",
+            remainingSec: 0.6,
+          };
+        } else if (zone === "nose") {
+          noseScrunchRef.current = 0.65;
+        } else if (zone === "mouth") {
+          whiskerTwitchRef.current = 0.75;
         }
         if (zone === "head") {
           onPetHead?.(isDoubleTap ? 0.9 : DEFAULT_PET_HEAD_INTENSITY);
