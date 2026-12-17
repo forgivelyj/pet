@@ -29,8 +29,11 @@ import walk1Url from "../assets/pet/walk_1.png";
 import walk2Url from "../assets/pet/walk_2.png";
 import walk3Url from "../assets/pet/walk_3.png";
 import perchUrl from "../assets/pet/perch.png";
+import sleepCurlUrl from "../assets/pet/sleep_curl.png";
+import sleepLoafUrl from "../assets/pet/sleep_loaf.png";
 
 export type PetSpriteKey = Emotion | "blink";
+export type DeepSleepPose = "curl" | "loaf";
 
 export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
   idle: idleUrl,
@@ -48,6 +51,12 @@ export const COW_CAT_TAIL_URL: string = tailUrl;
 
 /** Dedicated Phase 4 window-perching / lounging pose sprite (paws over ledge). */
 export const COW_CAT_PERCH_URL: string = perchUrl;
+
+/** Two Stage-2 deep sleep lying poses (curled ball & flat belly loaf). */
+export const COW_CAT_DEEP_SLEEP_URLS: Record<DeepSleepPose, string> = {
+  curl: sleepCurlUrl,
+  loaf: sleepLoafUrl,
+};
 
 /** 4-frame side-view walking cycle sprites (facing right; mirrored for walking left). */
 export const COW_CAT_WALK_URLS: readonly string[] = [
@@ -77,12 +86,13 @@ export const TAIL_CUT_POLYGON_NORM: ReadonlyArray<readonly [number, number]> = [
 
 const spriteCache: Partial<Record<PetSpriteKey, HTMLImageElement>> = {};
 const bodyNoTailCache: Partial<Record<PetSpriteKey, HTMLCanvasElement>> = {};
+const deepSleepCache: Partial<Record<DeepSleepPose, HTMLImageElement>> = {};
 const walkFrameCache: HTMLImageElement[] = [];
 let tailSprite: HTMLImageElement | null = null;
 let perchSprite: HTMLImageElement | null = null;
 let preloaded = false;
 
-/** Preload all cow-cat PNG sprites (including layered tail, 4-frame walk cycle, and window-perch pose). */
+/** Preload all cow-cat PNG sprites (tail, walk cycle, window perch, and deep sleep poses). */
 export function preloadCowCatSprites(): void {
   if (preloaded || typeof Image === "undefined") {
     return;
@@ -106,6 +116,13 @@ export function preloadCowCatSprites(): void {
   perch.src = COW_CAT_PERCH_URL;
   perchSprite = perch;
 
+  (Object.keys(COW_CAT_DEEP_SLEEP_URLS) as DeepSleepPose[]).forEach((pose) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = COW_CAT_DEEP_SLEEP_URLS[pose];
+    deepSleepCache[pose] = img;
+  });
+
   COW_CAT_WALK_URLS.forEach((url, idx) => {
     const img = new Image();
     img.decoding = "async";
@@ -122,6 +139,15 @@ function isSpriteReady(img: HTMLImageElement | undefined | null): img is HTMLIma
 export function getCowCatPerchSprite(): HTMLImageElement | null {
   preloadCowCatSprites();
   return isSpriteReady(perchSprite) ? perchSprite : null;
+}
+
+/** Returns the loaded Stage-2 deep sleep lying sprite (`sleep_curl.png` or `sleep_loaf.png`). */
+export function getCowCatDeepSleepSprite(
+  pose: DeepSleepPose,
+): HTMLImageElement | null {
+  preloadCowCatSprites();
+  const img = deepSleepCache[pose];
+  return isSpriteReady(img) ? img : null;
 }
 
 /** Returns the loaded side-view walking sprite for the given cycle index (0..3). */

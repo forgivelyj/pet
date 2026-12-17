@@ -34,11 +34,13 @@ import {
 } from "./animations";
 import {
   TAIL_PIVOT_NORM,
+  getCowCatDeepSleepSprite,
   getCowCatPerchSprite,
   getCowCatSprite,
   getCowCatTailSprite,
   getCowCatWalkSprite,
   preloadCowCatSprites,
+  type DeepSleepPose,
 } from "./petSprites";
 
 export const DEFAULT_PET_CANVAS_WIDTH = 220;
@@ -71,6 +73,10 @@ export interface PetCanvasProps {
   isWalking?: boolean;
   /** True while the pet is cozily perched on top of an application window (Phase 4). */
   isPerched?: boolean;
+  /** Two-stage sleep state: `"drowsy"` (sitting nodding off) -> `"deep"` (lying asleep). */
+  sleepStage?: "awake" | "drowsy" | "deep";
+  /** Selected lying deep-sleep pose (`"curl"` or `"loaf"`). */
+  deepSleepPose?: DeepSleepPose;
   /** Horizontal facing direction (`1` = default right, `-1` = mirrored left). */
   facingDir?: -1 | 1;
   /** Continuous walk gait phase in radians (Phase 2 + Phase 3). */
@@ -1494,6 +1500,8 @@ export function PetCanvas({
   isDragging = false,
   isWalking = false,
   isPerched = false,
+  sleepStage = "awake",
+  deepSleepPose = "curl",
   facingDir = 1,
   walkPhaseRad = 0,
   feedTriggerKey = 0,
@@ -1522,6 +1530,8 @@ export function PetCanvas({
     isDragging,
     isWalking,
     isPerched,
+    sleepStage,
+    deepSleepPose,
     facingDir,
     walkPhaseRad,
   });
@@ -1532,6 +1542,8 @@ export function PetCanvas({
     isDragging,
     isWalking,
     isPerched,
+    sleepStage,
+    deepSleepPose,
     facingDir,
     walkPhaseRad,
   };
@@ -1794,8 +1806,16 @@ export function PetCanvas({
           : frame.emotion;
       const walkFrameIndex = Math.floor((opts.walkPhaseRad / (Math.PI * 2)) * 4);
       const walkSprite = opts.isWalking ? getCowCatWalkSprite(walkFrameIndex) : null;
+      const deepSleepSprite =
+        !walkSprite &&
+        !opts.isDragging &&
+        effectiveEmotion === "sleepy" &&
+        opts.sleepStage === "deep"
+          ? getCowCatDeepSleepSprite(opts.deepSleepPose)
+          : null;
       const perchSprite =
         !walkSprite &&
+        !deepSleepSprite &&
         opts.isPerched &&
         !opts.isDragging &&
         effectiveEmotion === "idle"
@@ -1803,8 +1823,27 @@ export function PetCanvas({
           : null;
       const usingWalkSprite = walkSprite !== null;
       const usingPerchSprite = perchSprite !== null;
+      const usingDeepSleepSprite = deepSleepSprite !== null;
       const nextSprite =
-        walkSprite ?? perchSprite ?? getCowCatSprite(effectiveEmotion, isBlinking);
+        walkSprite ??
+        deepSleepSprite ??
+        perchSprite ??
+        getCowCatSprite(effectiveEmotion, isBlinking);
+
+      // Stage-1 sitting drowsy nod ("小鸡啄米"): slow droop forward, then gentle catch-up
+      let drowsyNodRad = 0;
+      if (
+        effectiveEmotion === "sleepy" &&
+        opts.sleepStage === "drowsy" &&
+        !opts.isDragging &&
+        !usingDeepSleepSprite
+      ) {
+        const cycle = (frame.timeSec % 4.2) / 4.2;
+        drowsyNodRad =
+          cycle < 0.72
+            ? Math.pow(cycle / 0.72, 1.8) * 0.095
+            : (1 - (cycle - 0.72) / 0.28) * 0.095;
+      }
 
       if (nextSprite && nextSprite !== activeSprite) {
         const isBlinkOrWalkSwap =
@@ -1843,11 +1882,13 @@ export function PetCanvas({
         isWalking: opts.isWalking,
         facingDir: opts.facingDir,
         walkPhaseRad: opts.walkPhaseRad,
-        idleTiltRad,
+        idleTiltRad: idleTiltRad + drowsyNodRad,
         sprite: nextSprite,
         prevSprite,
         tailSprite:
-          usingWalkSprite || usingPerchSprite ? null : getCowCatTailSprite(),
+          usingWalkSprite || usingPerchSprite || usingDeepSleepSprite
+            ? null
+            : getCowCatTailSprite(),
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,
@@ -2166,6 +2207,8 @@ export function PetCanvas({
         data-connected={connected ? "true" : "false"}
         data-walking={isWalking ? "true" : "false"}
         data-perched={isPerched ? "true" : "false"}
+        data-sleep-stage={sleepStage}
+        data-sleep-pose={sleepStage === "deep" ? deepSleepPose : "none"}
         data-facing={facingDir < 0 ? "left" : "right"}
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}

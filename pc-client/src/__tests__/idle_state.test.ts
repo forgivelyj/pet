@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_NAP_IDLE_MS, getEmotionDecayMs } from "../App";
+import {
+  AUTO_NAP_IDLE_MS,
+  DEEP_SLEEP_DELAY_MS,
+  getEmotionDecayMs,
+  selectDeepSleepPose,
+} from "../App";
 import {
   computeCrossFadeAlphas,
   computeTailWagAngleRad,
 } from "../renderer/PetCanvas";
 import {
+  COW_CAT_DEEP_SLEEP_URLS,
   COW_CAT_PERCH_URL,
   COW_CAT_SPRITE_URLS,
   COW_CAT_TAIL_URL,
@@ -120,5 +126,15 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     expect(Math.abs(walkAngle)).toBeLessThanOrEqual(0.3);
     expect(Math.abs(happyAngle)).toBeLessThanOrEqual(0.3);
     expect(Math.abs(sleepyAngle)).toBeLessThanOrEqual(0.25);
+  });
+
+  it("supports two-stage sleep with two distinct lying deep-sleep poses", () => {
+    expect(DEEP_SLEEP_DELAY_MS).toBeGreaterThanOrEqual(10_000);
+    expect(selectDeepSleepPose(() => 0.1)).toBe("curl");
+    expect(selectDeepSleepPose(() => 0.9)).toBe("loaf");
+    expect(COW_CAT_DEEP_SLEEP_URLS.curl).toBeTruthy();
+    expect(COW_CAT_DEEP_SLEEP_URLS.loaf).toBeTruthy();
+    expect(COW_CAT_DEEP_SLEEP_URLS.curl).not.toBe(COW_CAT_DEEP_SLEEP_URLS.loaf);
+    expect(COW_CAT_DEEP_SLEEP_URLS.curl).not.toBe(COW_CAT_SPRITE_URLS.sleepy);
   });
 });

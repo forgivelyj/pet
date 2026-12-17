@@ -45,6 +45,7 @@ import {
   PetCanvas,
   type PetBodyZone,
 } from "./renderer/PetCanvas";
+import type { DeepSleepPose } from "./renderer/petSprites";
 import {
   bounceRoamEdge,
   createInitialRoamState,
@@ -315,6 +316,17 @@ export function shouldFlushOnAudioEnd(
 }
 
 export const AUTO_NAP_IDLE_MS = 180_000;
+/** Delay (ms) in Stage-1 sitting drowsy sleep before lying down into Stage-2 deep sleep. */
+export const DEEP_SLEEP_DELAY_MS = 18_000;
+
+export type SleepStage = "awake" | "drowsy" | "deep";
+
+/** Randomly picks one of the two Stage-2 lying deep-sleep poses (`curl` or `loaf`). */
+export function selectDeepSleepPose(
+  rng: () => number = Math.random,
+): DeepSleepPose {
+  return rng() < 0.5 ? "curl" : "loaf";
+}
 
 /**
  * Returns how long (in ms) a transient expression should remain active before
@@ -1475,6 +1487,43 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     interactionTick,
   ]);
 
+  // 6b-2. Two-stage sleep progression: Stage 1 sitting drowsy -> Stage 2 lying deep sleep (curl / loaf)
+  const [sleepStage, setSleepStage] = useState<SleepStage>("awake");
+  const [deepSleepPose, setDeepSleepPose] = useState<DeepSleepPose>(() =>
+    selectDeepSleepPose(),
+  );
+
+  useEffect(() => {
+    if (intentState.emotion !== "sleepy") {
+      setSleepStage("awake");
+      return;
+    }
+    setSleepStage("drowsy");
+    const timer = window.setTimeout(() => {
+      if (intentStateRef.current.emotion !== "sleepy") {
+        return;
+      }
+      setDeepSleepPose(selectDeepSleepPose());
+      setSleepStage("deep");
+    }, DEEP_SLEEP_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [intentState.emotion]);
+
+  const handleCycleSleepPose = useCallback(() => {
+    setContextMenu(null);
+    if (intentStateRef.current.emotion !== "sleepy") {
+      return;
+    }
+    if (sleepStage !== "deep") {
+      setDeepSleepPose(selectDeepSleepPose());
+      setSleepStage("deep");
+    } else {
+      setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
+    }
+  }, [sleepStage]);
+
   // 6c. Phase 4 Shimeji-style application window perching
   const windowPerchEnabled = appSettings.windowPerchEnabled !== false;
   const [isPerchedOnWindow, setIsPerchedOnWindow] = useState(false);
@@ -2012,6 +2061,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             isDragging={isDraggingPet}
             isWalking={roamUi.isWalking}
             isPerched={isPerchedOnWindow}
+            sleepStage={sleepStage}
+            deepSleepPose={deepSleepPose}
             facingDir={roamUi.facing}
             walkPhaseRad={roamUi.walkPhaseRad}
             feedTriggerKey={feedTriggerKey}
@@ -2149,6 +2200,25 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               {isSleepy ? "☀️" : "😴"}
             </span>
           </button>
+
+          {isSleepy && (
+            <button
+              type="button"
+              role="menuitem"
+              className="context-menu__item"
+              data-testid="menu-cycle-sleep-pose"
+              onClick={handleCycleSleepPose}
+            >
+              <span>
+                {sleepStage === "deep"
+                  ? deepSleepPose === "curl"
+                    ? "换趴平睡姿"
+                    : "换蜷球睡姿"
+                  : "趴下熟睡"}
+              </span>
+              <span className="context-menu__shortcut">🌙</span>
+            </button>
+          )}
 
           <div className="context-menu__divider" role="separator" />
 
