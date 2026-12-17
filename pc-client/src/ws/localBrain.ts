@@ -266,7 +266,9 @@ export interface PetAppSettings {
   roamingEnabled?: boolean;
   /** Whether the pet can perch onto nearby application window titlebars (Phase 4). */
   windowPerchEnabled?: boolean;
-  /** 2D layered costume accessories (NOVA 沉浸剧场 & free mix-and-match). */
+  /** Whether the pet window stays pinned above other desktop windows (defaults to true). */
+  alwaysOnTop?: boolean;
+  /** 2D layered costume accessories (NOVA 沉浸剧场). */
   costume?: PetCostumeSettings;
 }
 
@@ -278,6 +280,7 @@ export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
   voice: { ...DEFAULT_VOICE_SETTINGS },
   roamingEnabled: true,
   windowPerchEnabled: true,
+  alwaysOnTop: true,
   costume: { ...DEFAULT_COSTUME_SETTINGS },
 };
 
@@ -384,6 +387,8 @@ export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
         typeof parsed.windowPerchEnabled === "boolean"
           ? parsed.windowPerchEnabled
           : true,
+      alwaysOnTop:
+        typeof parsed.alwaysOnTop === "boolean" ? parsed.alwaysOnTop : true,
       costume: normalizeCostumeSettings(parsed.costume),
     };
   } catch {

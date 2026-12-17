@@ -2018,19 +2018,20 @@ describe("QuickActionDock — floating daily desktop controls", () => {
     isSleepy: false,
     onToggleSleep: () => {},
     onFeedFish: () => {},
+    activeCostumePreset: "classic" as const,
+    onSelectCostumePreset: () => {},
     onOpenPanel: () => {},
   };
 
-  it("renders quick pill controls, swaps PTT to abort while streaming, and opens inline mini chat bar", () => {
+  it("renders quick pill controls, swaps chat to abort while streaming, and opens unified chat+voice bar", () => {
     const htmlIdle = renderToStaticMarkup(createElement(QuickActionDock, baseProps));
     expect(htmlIdle).toContain('data-testid="quick-action-dock"');
     expect(htmlIdle).toContain('data-testid="quick-chat-toggle"');
-    expect(htmlIdle).toContain('data-testid="quick-ptt-btn"');
     expect(htmlIdle).toContain('data-testid="quick-feed-btn"');
+    expect(htmlIdle).toContain('data-testid="quick-costume-btn"');
     expect(htmlIdle).toContain('data-testid="quick-sleep-btn"');
     expect(htmlIdle).toContain('data-testid="quick-panel-btn"');
     expect(htmlIdle).toContain("<svg");
-    expect(htmlIdle).not.toContain('data-testid="quick-dnd-btn"');
     expect(htmlIdle).not.toContain('data-testid="quick-chat-bar"');
     expect(htmlIdle).not.toContain('data-testid="quick-abort-btn"');
 
@@ -2040,14 +2041,13 @@ describe("QuickActionDock — floating daily desktop controls", () => {
         isChatOpen: true,
         isStreaming: true,
         isSleepy: true,
-        dndMode: true,
       }),
     );
     expect(htmlBusyChat).toContain('data-testid="quick-chat-bar"');
     expect(htmlBusyChat).toContain('data-testid="quick-chat-input"');
+    expect(htmlBusyChat).toContain('data-testid="quick-ptt-btn"');
     expect(htmlBusyChat).toContain('data-testid="quick-abort-btn"');
-    expect(htmlBusyChat).not.toContain('data-testid="quick-ptt-btn"');
-    expect(htmlBusyChat).toContain('aria-label="唤醒桌宠"');
+    expect(htmlBusyChat).toContain('aria-label="唤醒猫咪"');
   });
 });
 

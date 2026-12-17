@@ -236,7 +236,7 @@ export const EDGE_NEURAL_VOICES: readonly EdgeVoiceOption[] = [
   { id: "zh-CN-YunxiNeural", label: "云希 · 元气少年", tag: "清爽阳光" },
   { id: "zh-CN-YunjianNeural", label: "云健 · 沉稳磁性", tag: "低沉靠谱" },
   { id: "zh-CN-YunyangNeural", label: "云扬 · 清晰播音", tag: "新闻质感" },
-  { id: "zh-CN-liaoning-XiaobeiNeural", label: "晓北 · 东北方言", tag: "搞笑奶牛猫" },
+  { id: "zh-CN-liaoning-XiaobeiNeural", label: "晓北 · 东北方言", tag: "搞笑猫咪" },
   { id: "zh-CN-shaanxi-XiaoniNeural", label: "晓妮 · 陕西风味", tag: "特色方言" },
   { id: "zh-TW-HsiaoChenNeural", label: "晓臻 · 温柔台湾腔", tag: "软糯治愈" },
 ];

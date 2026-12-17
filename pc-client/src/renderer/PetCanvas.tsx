@@ -64,7 +64,7 @@ const DRAG_THRESHOLD_PX = 5;
 const MAX_DPR = 3;
 const PAT_RIPPLE_DURATION_SEC = 0.48;
 
-export type PetBodyZone = "head" | "ears" | "belly" | "bell" | "tail";
+export type PetBodyZone = "head" | "ears" | "belly" | "paws" | "hind_paws" | "bell" | "tail";
 
 export interface PetEdgePeekState {
   side: "left" | "right" | "bottom";
@@ -361,6 +361,10 @@ export function hitTestPetCharacter(
       zone = "bell";
     } else if (lx * facingDir >= g.unit * 0.17 && ly >= g.unit * 0.05) {
       zone = "tail";
+    } else if (ly >= g.unit * 0.26 && Math.abs(lx) <= g.unit * 0.14) {
+      zone = "paws";
+    } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.30) {
+      zone = "hind_paws";
     } else if (ly >= g.unit * 0.12) {
       zone = "belly";
     } else if (
@@ -1318,6 +1322,9 @@ function drawPetFrame(
     walkPhaseRad: number;
     idleTiltRad: number;
     earFlutterSec: number;
+    tailFlickSec: number;
+    pawShakeSec: number;
+    hindJumpSec: number;
     isBottomEdgePeek?: boolean;
     sprite: CanvasImageSource | null;
     prevSprite: CanvasImageSource | null;
@@ -1412,19 +1419,51 @@ function drawPetFrame(
   const earPerkScaleY = 1 + Math.abs(earFlapWave) * 0.042;
   const earPerkTiltRad = earFlapWave * 0.052;
 
+  // Brisk "甩爪子" paw-shake recoil hop & lateral flick when clicking front paws
+  const pawShakeNorm = clamp(options.pawShakeSec / 0.65, 0, 1);
+  const pawShakeEnv =
+    pawShakeNorm > 0
+      ? Math.sin((1 - pawShakeNorm) * Math.PI) * (0.4 + pawShakeNorm * 0.6)
+      : 0;
+  const pawShakeWave =
+    pawShakeNorm > 0
+      ? Math.sin((1 - pawShakeNorm) * Math.PI * 6.0) * pawShakeEnv
+      : 0;
+  const pawShakeOffsetX = pawShakeWave * 4.2;
+  const pawShakeLiftY = -Math.abs(pawShakeWave) * 3.8;
+  const pawShakeTiltRad = pawShakeWave * 0.065;
+
+  // Startled vertical hop ("戳后爪原地蹦起来")
+  const hindJumpNorm = clamp(options.hindJumpSec / 0.62, 0, 1);
+  const hindJumpArc = hindJumpNorm > 0 ? Math.sin((1 - hindJumpNorm) * Math.PI) : 0;
+  const hindJumpLiftY = -hindJumpArc * 22.0;
+  const hindJumpScaleX = 1 - hindJumpArc * 0.03;
+  const hindJumpScaleY = 1 + hindJumpArc * 0.055;
+
   // Anchor breathing scale near the paws so the feet stay planted while the chest rises naturally
-  const finalScaleX = body.scaleX * dragStretchX * walkSquashX * earPerkScaleX;
-  const finalScaleY = body.scaleY * dragStretchY * walkSquashY * earPerkScaleY;
+  const finalScaleX = body.scaleX * dragStretchX * walkSquashX * earPerkScaleX * hindJumpScaleX;
+  const finalScaleY = body.scaleY * dragStretchY * walkSquashY * earPerkScaleY * hindJumpScaleY;
   const pawsAnchorY = g.bodyH * 0.62;
   const breathAnchorCompY = options.isDragging ? 0 : (1 - finalScaleY) * pawsAnchorY;
 
   ctx.save();
   ctx.translate(
-    g.cx + body.offsetX * g.bodyW,
-    g.cy + body.offsetY * g.bodyH + dragLiftY + walkBobY + breathAnchorCompY,
+    g.cx + body.offsetX * g.bodyW + pawShakeOffsetX,
+    g.cy +
+      body.offsetY * g.bodyH +
+      dragLiftY +
+      walkBobY +
+      breathAnchorCompY +
+      pawShakeLiftY +
+      hindJumpLiftY,
   );
   ctx.rotate(
-    body.rotationRad + dragSwayRad + options.idleTiltRad + walkRollRad + earPerkTiltRad,
+    body.rotationRad +
+      dragSwayRad +
+      options.idleTiltRad +
+      walkRollRad +
+      earPerkTiltRad +
+      pawShakeTiltRad,
   );
   ctx.scale(finalScaleX, finalScaleY);
 
@@ -1553,13 +1592,21 @@ function drawPetFrame(
     } else if (sprite) {
       // Layer 1: Independent animated tail pivoted at the hip root behind the body
       if (options.tailSprite) {
-        const tailAngle = computeTailWagAngleRad(
-          frame.emotion,
-          frame.timeSec,
-          options.isWalking,
-          options.walkPhaseRad,
-          options.isStreaming,
-        );
+        const tailFlickNorm = clamp(options.tailFlickSec / 0.85, 0, 1);
+        const tailFlickBoost =
+          tailFlickNorm > 0
+            ? Math.sin((1 - tailFlickNorm) * Math.PI * 6.5) *
+              Math.sin((1 - tailFlickNorm) * Math.PI) *
+              0.44
+            : 0;
+        const tailAngle =
+          computeTailWagAngleRad(
+            frame.emotion,
+            frame.timeSec,
+            options.isWalking,
+            options.walkPhaseRad,
+            options.isStreaming,
+          ) + tailFlickBoost;
         const pivotX = drawX + spriteSize * TAIL_PIVOT_NORM.x;
         const pivotY = drawY + spriteSize * TAIL_PIVOT_NORM.y;
         ctx.save();
@@ -1684,6 +1731,41 @@ function drawPetFrame(
           3.4 * earAlpha,
           1.1 * earAlpha,
         );
+      }
+      ctx.restore();
+    }
+    // Layer 6c: Vintage antique-gold paw-shake flick arcs ("甩爪子")
+    if (pawShakeEnv > 0.04) {
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      const pawAlpha = clamp(pawShakeEnv * 0.92, 0, 0.92);
+      const flickSpread = Math.abs(pawShakeWave) * 5.0;
+      const pawArcY = drawY + spriteSize * 0.84;
+      ctx.strokeStyle = `rgba(243, 213, 128, ${pawAlpha.toFixed(3)})`;
+      ctx.lineWidth = 1.55;
+      ctx.lineCap = "round";
+      for (const side of [-1, 1] as const) {
+        const baseX = drawX + spriteSize * (side < 0 ? 0.31 : 0.69) + side * flickSpread;
+        ctx.beginPath();
+        ctx.arc(
+          baseX,
+          pawArcY,
+          5.2,
+          side < 0 ? Math.PI * 0.68 : -Math.PI * 0.32,
+          side < 0 ? Math.PI * 1.32 : Math.PI * 0.32,
+        );
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(
+          baseX + side * 3.6,
+          pawArcY + 1.2,
+          7.6,
+          side < 0 ? Math.PI * 0.74 : -Math.PI * 0.26,
+          side < 0 ? Math.PI * 1.26 : Math.PI * 0.26,
+        );
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -2301,6 +2383,9 @@ export function PetCanvas({
   }, [action, actionTriggerKey, controller]);
 
   const earFlutterRef = useRef<number>(0);
+  const tailFlickRef = useRef<number>(0);
+  const pawShakeRef = useRef<number>(0);
+  const hindJumpRef = useRef<number>(0);
 
   // Spawn fish treat + heart particles and trigger "耳朵起飞" ear flutter whenever user feeds the cat
   useEffect(() => {
@@ -2378,6 +2463,9 @@ export function PetCanvas({
         particlesRef.current.length > 0 ||
         ripplesRef.current.length > 0 ||
         earFlutterRef.current > 0 ||
+        tailFlickRef.current > 0 ||
+        pawShakeRef.current > 0 ||
+        hindJumpRef.current > 0 ||
         blendProgress < 0.995 ||
         activeMicroKind !== "none" ||
         curFramePeek.activeAction !== "none";
@@ -2665,6 +2753,15 @@ export function PetCanvas({
       if (earFlutterRef.current > 0) {
         earFlutterRef.current = Math.max(0, earFlutterRef.current - dtSec);
       }
+      if (tailFlickRef.current > 0) {
+        tailFlickRef.current = Math.max(0, tailFlickRef.current - dtSec);
+      }
+      if (pawShakeRef.current > 0) {
+        pawShakeRef.current = Math.max(0, pawShakeRef.current - dtSec);
+      }
+      if (hindJumpRef.current > 0) {
+        hindJumpRef.current = Math.max(0, hindJumpRef.current - dtSec);
+      }
 
       drawPetFrame(ctx, logicalW, logicalH, frame, {
         dndMode: opts.dndMode,
@@ -2685,6 +2782,9 @@ export function PetCanvas({
         walkPhaseRad: smoothWalkPhaseRad,
         idleTiltRad: idleTiltRad + drowsyNodRad,
         earFlutterSec: earFlutterRef.current,
+        tailFlickSec: tailFlickRef.current,
+        pawShakeSec: pawShakeRef.current,
+        hindJumpSec: hindJumpRef.current,
         isBottomEdgePeek,
         sprite: nextSprite,
         prevSprite,
@@ -2916,6 +3016,12 @@ export function PetCanvas({
         emitZoneReactionParticles(zone, x, y, isDoubleTap);
         if (zone === "ears") {
           earFlutterRef.current = 0.78;
+        } else if (zone === "tail") {
+          tailFlickRef.current = 0.85;
+        } else if (zone === "paws") {
+          pawShakeRef.current = 0.65;
+        } else if (zone === "hind_paws") {
+          hindJumpRef.current = 0.62;
         }
         if (zone === "head") {
           onPetHead?.(isDoubleTap ? 0.9 : DEFAULT_PET_HEAD_INTENSITY);

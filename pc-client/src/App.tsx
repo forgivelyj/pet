@@ -584,7 +584,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [isQuickChatOpen, setIsQuickChatOpen] = useState(false);
   const [isHoveringDock, setIsHoveringDock] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuPosition | null>(null);
-  const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [clickThroughLocked, setClickThroughLocked] = useState(false);
 
   // Interactive hover signals for safe click-through coordination
@@ -1108,6 +1107,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     void tauriBridge.startWindowDrag();
   }, [clearEdgePeekTimers, emitPlayfulReaction, markUserInteraction]);
 
+  const bellyPokeRef = useRef<{ count: number; lastMs: number }>({
+    count: 0,
+    lastMs: 0,
+  });
+
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
       if (zone === "head") {
@@ -1124,26 +1128,74 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             : "哎呀别捏我耳朵啦，痒痒的喵~ ✨",
         );
       } else if (zone === "bell") {
+        const preset = resolveCostumePreset(appSettings.costume);
+        const neckLine =
+          preset === "nova_gentleman"
+            ? isDoubleTap
+              ? "领结已经被你理得笔挺啦，本喵很满意喵~"
+              : "帮本喵整理领结和马甲吗，真有礼貌喵~"
+            : preset === "nova_lady"
+              ? isDoubleTap
+                ? "珍珠蕾丝披肩要轻柔一点碰哦喵~"
+                : "这条珍珠短披肩很配本喵对吧喵~"
+              : isDoubleTap
+                ? "叮铃叮铃~ 我一直在听呢喵！"
+                : "叮铃~ 轻碰领口铃铛叫我有事吗喵？";
+        emitPlayfulReaction("listening", "wiggle", neckLine);
+      } else if (zone === "paws") {
         emitPlayfulReaction(
-          "listening",
+          "shy",
           "wiggle",
-          isDoubleTap ? "叮铃叮铃~ 我一直在听呢喵！🔔" : "叮铃~ 叫我有事吗喵？🔔",
+          isDoubleTap
+            ? "啪叽甩开！爪爪刚舔干净不许一直摸喵~"
+            : "甩开爪爪！小肉垫很珍贵的，轻点牵嘛喵~",
+        );
+      } else if (zone === "hind_paws") {
+        emitPlayfulReaction(
+          "surprised",
+          "bounce",
+          isDoubleTap
+            ? "呀呼！后爪超敏感，本喵原地弹起三尺高啦喵！"
+            : "哇！戳到后爪吓得本喵原地起跳啦喵！",
         );
       } else if (zone === "belly") {
-        emitPlayfulReaction(
-          isDoubleTap ? "shy" : "surprised",
-          "bounce",
-          isDoubleTap ? "呜呜肚皮不能一直挠啦，好痒喵！" : "哇！肚皮好痒别乱戳喵~",
-        );
+        const now = Date.now();
+        const prev = bellyPokeRef.current;
+        const nextCount = now - prev.lastMs <= 8000 ? prev.count + 1 : 1;
+        if (nextCount >= 3) {
+          bellyPokeRef.current = { count: 0, lastMs: 0 };
+          triggerFlailEscapeAndPeek();
+          emitPlayfulReaction(
+            "surprised",
+            "bounce",
+            "哼！肚皮禁区被连戳三次，本喵逃走啦！",
+          );
+        } else {
+          bellyPokeRef.current = { count: nextCount, lastMs: now };
+          emitPlayfulReaction(
+            nextCount === 2 ? "shy" : "surprised",
+            "bounce",
+            nextCount === 2
+              ? "呜…再戳肚皮本喵真的要生气跑掉啦喵！"
+              : "哇！肚皮好痒别乱戳喵~",
+          );
+        }
       } else if (zone === "tail") {
         emitPlayfulReaction(
           "surprised",
           "wiggle",
-          "尾巴是猫咪的开关，不许随便捏喵！",
+          isDoubleTap
+            ? "呼呼甩尾巴！再捏尾巴本喵要炸毛啦喵！"
+            : "别捏我尾巴啦~ 尾巴可敏感了，猛甩一下喵！",
         );
       }
     },
-    [emitPlayfulReaction, markUserInteraction],
+    [
+      appSettings.costume,
+      emitPlayfulReaction,
+      markUserInteraction,
+      triggerFlailEscapeAndPeek,
+    ],
   );
 
   const handleRubHead = useCallback(() => {
@@ -1512,14 +1564,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     });
   }, [client, handleStopVoiceCapture, markUserInteraction, triggerLocalBargeIn]);
 
-  const handleMenuToggleAlwaysOnTop = useCallback(() => {
-    setContextMenu(null);
-    setAlwaysOnTop((prev) => {
-      const next = !prev;
-      void tauriBridge.setAlwaysOnTop(next);
-      return next;
-    });
-  }, []);
+  // Keep window always-on-top synced with Settings (default: true)
+  const alwaysOnTopSetting = appSettings.alwaysOnTop !== false;
+  useEffect(() => {
+    void tauriBridge.setAlwaysOnTop(alwaysOnTopSetting);
+  }, [alwaysOnTopSetting]);
 
   const isSleepy = intentState.emotion === "sleepy";
 
@@ -1657,26 +1706,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       window.clearTimeout(timer);
     };
   }, [appSettings.costume, emitPlayfulReaction, intentState.emotion]);
-
-  const handleCycleSleepPose = useCallback(() => {
-    setContextMenu(null);
-    if (intentStateRef.current.emotion !== "sleepy") {
-      return;
-    }
-    if (sleepStage !== "deep") {
-      setDeepSleepPose(selectDeepSleepPose());
-      setSleepStage("deep");
-      if (resolveCostumePreset(appSettings.costume) !== "classic") {
-        emitPlayfulReaction(
-          "sleepy",
-          "sleep_curl",
-          "先把礼服和帽子脱下来收好，舒舒服服趴下睡一觉喵~ 💤",
-        );
-      }
-    } else {
-      setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
-    }
-  }, [appSettings.costume, emitPlayfulReaction, sleepStage]);
 
   // 6c. Passive bottom/side screen-edge dock & window-rim perching (with Yes/No DND confirm prompt)
   const [isPerchedOnWindow, setIsPerchedOnWindow] = useState(false);
@@ -1980,10 +2009,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       });
       const line =
         nextPreset === "nova_gentleman"
-          ? "戴上绯红礼帽与单片眼镜，本喵现在是 NOVA 剧场绅士喵！🎩"
+          ? "戴上绯红礼帽与单片眼镜，本喵现在是 NOVA 绅士喵！"
           : nextPreset === "nova_lady"
-            ? "换上维多利亚短披肩和玫瑰羽帽，今天优雅登场喵~ 🌹"
-            : "换回经典蝙蝠侠奶牛猫造型啦，轻松自在喵！🐱";
+            ? "换上珍珠蕾丝短披肩和玫瑰羽帽，今天优雅登场喵~"
+            : "换回经典猫咪造型啦，轻松自在喵！";
       emitPlayfulReaction("happy", "bounce", line);
     },
     [appSettings, emitPlayfulReaction, handleSaveAppSettings, markUserInteraction],
@@ -2326,7 +2355,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             onTouchZone={handleTouchZone}
             onRubHead={handleRubHead}
             onDragStart={handleDragStart}
-            onContextMenu={handleOpenContextMenu}
+            onContextMenu={undefined}
             onHoverCharacterChange={setIsHoveringCharacter}
           />
 
@@ -2346,6 +2375,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               isSleepy={isSleepy}
               onToggleSleep={handleToggleSleep}
               onFeedFish={handleFeedFish}
+              activeCostumePreset={activeCostumePreset}
+              onSelectCostumePreset={handleSelectCostumePreset}
               onOpenPanel={() => {
                 setIsQuickChatOpen(false);
                 handleToggleDebugPanel();
@@ -2386,105 +2417,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             appSettings={appSettings}
             onSaveAppSettings={handleSaveAppSettings}
           />
-        </div>
-      )}
-
-      {/* Right-Click Context Menu (Ultra-minimal: 3-outfit switcher + window always-on-top) */}
-      {contextMenu !== null && (
-        <div
-          ref={contextMenuRef}
-          className="context-menu"
-          role="menu"
-          aria-label="桌面宠物快捷菜单"
-          data-testid="pet-context-menu"
-          data-pet-interactive="true"
-          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          onMouseEnter={() => setIsHoveringContextMenu(true)}
-          onMouseLeave={() => setIsHoveringContextMenu(false)}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          <div className="context-menu__section-label">NOVA 装扮</div>
-          <div
-            className="context-menu__costume-row"
-            role="group"
-            aria-label="切换装扮预设"
-            data-testid="menu-costume-switcher"
-          >
-            {(
-              [
-                { id: "classic", label: "原版" },
-                { id: "nova_gentleman", label: "绅士" },
-                { id: "nova_lady", label: "淑女" },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={activeCostumePreset === item.id}
-                className={`context-menu__pill${
-                  activeCostumePreset === item.id ? " is-active" : ""
-                }`}
-                data-testid={`menu-costume-${item.id}`}
-                onClick={() => handleSelectCostumePreset(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          {edgePeek !== null && (
-            <button
-              type="button"
-              role="menuitem"
-              className="context-menu__item context-menu__item--active"
-              data-testid="menu-edge-peek"
-              onClick={() => {
-                setContextMenu(null);
-                markUserInteraction();
-                returnFromEdgePeek(true);
-              }}
-            >
-              <span>叫它回到桌面</span>
-              <span className="context-menu__shortcut">回来</span>
-            </button>
-          )}
-
-          {isSleepy && (
-            <button
-              type="button"
-              role="menuitem"
-              className="context-menu__item"
-              data-testid="menu-cycle-sleep-pose"
-              onClick={handleCycleSleepPose}
-            >
-              <span>
-                {sleepStage === "deep"
-                  ? deepSleepPose === "curl"
-                    ? "换趴平睡姿"
-                    : "换蜷球睡姿"
-                  : "趴下熟睡"}
-              </span>
-              <span className="context-menu__shortcut">睡姿</span>
-            </button>
-          )}
-
-          <div className="context-menu__divider" role="separator" />
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              alwaysOnTop ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-toggle-always-on-top"
-            onClick={handleMenuToggleAlwaysOnTop}
-          >
-            <span>窗口置顶</span>
-            <span className="context-menu__shortcut">
-              {alwaysOnTop ? "开" : "关"}
-            </span>
-          </button>
         </div>
       )}
     </div>

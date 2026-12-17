@@ -1,9 +1,12 @@
 /**
- * Floating Quick Action Dock & Mini Chat Bar for Desktop Pet
+ * Floating Quick Action Dock & Mini Chat/Voice Bar for Desktop Pet
  *
- * Keeps daily interactions (chat, voice/abort, DND, sleep/wake, settings)
- * one click away right beneath the pet without opening the full debug panel.
- * Appears smoothly on hover or while chatting/recording/streaming.
+ * Minimalist 5-icon antique-gold NOVA Theater dock:
+ * 1. Chat & Voice (merged: opens inline text + push-to-talk mic bar; turns into abort while busy)
+ * 2. Fish Treat (bespoke tilted dried-fish SVG)
+ * 3. Costume Wardrobe (bespoke garment SVG opening compact 3-outfit switcher: 原版 / 绅士 / 淑女)
+ * 4. Sleep & Quiet DND (crescent + star / antique sun)
+ * 5. Settings (gear)
  */
 
 import {
@@ -15,30 +18,34 @@ import {
   type PointerEvent,
   type ReactElement,
 } from "react";
+import type { PetCostumePreset } from "../ws/localBrain";
 
 export interface QuickActionDockProps {
   /** Whether the dock should be visually shown (e.g., hovered, chatting, streaming). */
   visible: boolean;
-  /** Whether the inline single-line mini chat input is expanded. */
+  /** Whether the inline single-line mini chat + voice bar is expanded. */
   isChatOpen: boolean;
   onToggleChat: () => void;
   onCloseChat: () => void;
   onSendText: (text: string) => void;
-  /** Voice / barge-in controls. */
+  /** Voice / barge-in controls (integrated inside the unified chat/voice bar). */
   isStreaming: boolean;
   isSpeaking: boolean;
   isRecording: boolean;
   onStartVoiceCapture: () => void;
   onStopVoiceCapture: () => void;
   onAbort: () => void;
-  /** Daily state toggles (DND lives in the right-click menu to keep the dock minimal). */
+  /** Daily state toggles. */
   dndMode?: boolean;
   onToggleDnd?: () => void;
   isSleepy: boolean;
   onToggleSleep: () => void;
   /** Feed the pet a fish treat for a playful animation & reaction. */
   onFeedFish?: () => void;
-  /** Open the full settings & debug panel. */
+  /** Active NOVA costume preset & direct selector for the dock wardrobe icon. */
+  activeCostumePreset?: PetCostumePreset;
+  onSelectCostumePreset?: (preset: Exclude<PetCostumePreset, "custom">) => void;
+  /** Open the settings window. */
   onOpenPanel: () => void;
   /** Track dock hover so the dock stays visible while the cursor moves onto it. */
   onHoverChange?: (hovering: boolean) => void;
@@ -49,13 +56,13 @@ type DockIconName =
   | "mic"
   | "stop"
   | "fish"
+  | "costume"
   | "sleep"
   | "wake"
   | "settings";
 
 /**
  * Bespoke minimalist antique-gold line icons tailored to the NOVA Theater palette.
- * Keeps every dock control visually cohesive instead of mismatched OS color emojis.
  */
 function DockIcon({ name }: { name: DockIconName }): ReactElement {
   switch (name) {
@@ -81,8 +88,8 @@ function DockIcon({ name }: { name: DockIconName }): ReactElement {
     case "mic":
       return (
         <svg
-          width="16"
-          height="16"
+          width="15"
+          height="15"
           viewBox="0 0 20 20"
           fill="none"
           aria-hidden="true"
@@ -142,7 +149,6 @@ function DockIcon({ name }: { name: DockIconName }): ReactElement {
           aria-hidden="true"
         >
           <g transform="rotate(-14 10 10)">
-            {/* Slender vintage dried-fish treat silhouette */}
             <path
               d="M2.6 10C4.8 6.8 8.3 6.2 11.7 7.6C13.1 8.2 14.1 9.0 14.7 10C14.1 11.0 13.1 11.8 11.7 12.4C8.3 13.8 4.8 13.2 2.6 10Z"
               fill="currentColor"
@@ -151,7 +157,6 @@ function DockIcon({ name }: { name: DockIconName }): ReactElement {
               strokeWidth="1.45"
               strokeLinejoin="round"
             />
-            {/* Forked tail fin */}
             <path
               d="M14.5 10L17.6 7.3L16.8 10L17.6 12.7L14.5 10Z"
               fill="currentColor"
@@ -160,7 +165,6 @@ function DockIcon({ name }: { name: DockIconName }): ReactElement {
               strokeWidth="1.35"
               strokeLinejoin="round"
             />
-            {/* Delicate gill curve & dorsal accent */}
             <path
               d="M7.8 7.5C7.0 9.0 7.0 11.0 7.8 12.5"
               stroke="currentColor"
@@ -173,9 +177,39 @@ function DockIcon({ name }: { name: DockIconName }): ReactElement {
               strokeWidth="1.25"
               strokeLinecap="round"
             />
-            {/* Bright gold dot eye */}
             <circle cx="5.4" cy="9.45" r="0.95" fill="currentColor" />
           </g>
+        </svg>
+      );
+    case "costume":
+      return (
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 20 20"
+          fill="none"
+          aria-hidden="true"
+        >
+          {/* Tailored vintage theater waistcoat / garment silhouette */}
+          <path
+            d="M7.1 4.2L4.1 5.6L2.8 8.8L5.3 9.7L5.8 8.2V15.9C5.8 16.35 6.15 16.7 6.6 16.7H13.4C13.85 16.7 14.2 16.35 14.2 15.9V8.2L14.7 9.7L17.2 8.8L15.9 5.6L12.9 4.2"
+            fill="currentColor"
+            fillOpacity="0.14"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* V-neck lapel & tiny collar gem */}
+          <path
+            d="M7.1 4.2L10 8.1L12.9 4.2"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="10" cy="11.2" r="0.85" fill="currentColor" />
+          <circle cx="10" cy="13.8" r="0.85" fill="currentColor" />
         </svg>
       );
     case "sleep":
@@ -269,20 +303,24 @@ export function QuickActionDock({
   isSleepy,
   onToggleSleep,
   onFeedFish,
+  activeCostumePreset = "classic",
+  onSelectCostumePreset,
   onOpenPanel,
   onHoverChange,
 }: QuickActionDockProps): ReactElement {
   const [text, setText] = useState("");
+  const [isWardrobeOpen, setIsWardrobeOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isChatOpen) {
+      setIsWardrobeOpen(false);
       inputRef.current?.focus();
     }
   }, [isChatOpen]);
 
   const isBusy = isStreaming || isSpeaking;
-  const isShown = visible || isChatOpen || isRecording || isBusy;
+  const isShown = visible || isChatOpen || isWardrobeOpen || isRecording || isBusy;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -326,18 +364,6 @@ export function QuickActionDock({
         aria-label="快捷互动栏"
         data-pet-interactive={isShown ? "true" : "false"}
       >
-        <button
-          type="button"
-          className={`quick-dock__btn${isChatOpen ? " is-active" : ""}`}
-          onClick={onToggleChat}
-          title="快捷对话"
-          aria-label="快捷对话"
-          aria-pressed={isChatOpen}
-          data-testid="quick-chat-toggle"
-        >
-          <DockIcon name="chat" />
-        </button>
-
         {isBusy ? (
           <button
             type="button"
@@ -352,21 +378,14 @@ export function QuickActionDock({
         ) : (
           <button
             type="button"
-            className={`quick-dock__btn${isRecording ? " is-recording" : ""}`}
-            onPointerDown={handlePttPointerDown}
-            onPointerUp={onStopVoiceCapture}
-            onPointerCancel={onStopVoiceCapture}
-            onPointerLeave={() => {
-              if (isRecording) {
-                onStopVoiceCapture();
-              }
-            }}
-            title="按住说话 (PTT)"
-            aria-label="按住说话"
-            aria-pressed={isRecording}
-            data-testid="quick-ptt-btn"
+            className={`quick-dock__btn${isChatOpen || isRecording ? " is-active" : ""}`}
+            onClick={onToggleChat}
+            title="文字与语音对话"
+            aria-label="文字与语音对话"
+            aria-pressed={isChatOpen}
+            data-testid="quick-chat-toggle"
           >
-            <DockIcon name="mic" />
+            <DockIcon name="chat" />
           </button>
         )}
 
@@ -383,12 +402,31 @@ export function QuickActionDock({
           </button>
         )}
 
+        {onSelectCostumePreset && (
+          <button
+            type="button"
+            className={`quick-dock__btn${isWardrobeOpen ? " is-active" : ""}`}
+            onClick={() => {
+              if (isChatOpen) {
+                onCloseChat();
+              }
+              setIsWardrobeOpen((prev) => !prev);
+            }}
+            title="切换装扮"
+            aria-label="切换装扮"
+            aria-pressed={isWardrobeOpen}
+            data-testid="quick-costume-btn"
+          >
+            <DockIcon name="costume" />
+          </button>
+        )}
+
         <button
           type="button"
           className={`quick-dock__btn${isSleepy ? " is-active" : ""}`}
           onClick={onToggleSleep}
-          title={isSleepy ? "唤醒桌宠" : "小憩 · 免打扰"}
-          aria-label={isSleepy ? "唤醒桌宠" : "小憩 · 免打扰"}
+          title={isSleepy ? "唤醒猫咪" : "小憩 · 免打扰"}
+          aria-label={isSleepy ? "唤醒猫咪" : "小憩 · 免打扰"}
           aria-pressed={isSleepy}
           data-testid="quick-sleep-btn"
         >
@@ -398,14 +436,50 @@ export function QuickActionDock({
         <button
           type="button"
           className="quick-dock__btn"
-          onClick={onOpenPanel}
-          title="设置与装扮"
-          aria-label="设置与装扮"
+          onClick={() => {
+            setIsWardrobeOpen(false);
+            onOpenPanel();
+          }}
+          title="设置"
+          aria-label="设置"
           data-testid="quick-panel-btn"
         >
           <DockIcon name="settings" />
         </button>
       </div>
+
+      {isWardrobeOpen && onSelectCostumePreset && (
+        <div
+          className="quick-costume-bar"
+          role="group"
+          aria-label="选择猫咪装扮"
+          data-testid="quick-costume-bar"
+          data-pet-interactive="true"
+        >
+          {(
+            [
+              { id: "classic", label: "原版" },
+              { id: "nova_gentleman", label: "绅士" },
+              { id: "nova_lady", label: "淑女" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`quick-costume-bar__pill${
+                activeCostumePreset === item.id ? " is-active" : ""
+              }`}
+              data-testid={`dock-costume-${item.id}`}
+              onClick={() => {
+                onSelectCostumePreset(item.id);
+                setIsWardrobeOpen(false);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {isChatOpen && (
         <form
@@ -418,13 +492,31 @@ export function QuickActionDock({
             ref={inputRef}
             type="text"
             className="quick-chat-bar__input"
-            placeholder="和猫咪聊点什么… (Enter 发送)"
+            placeholder="和猫咪聊点什么…"
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
             aria-label="快捷对话输入框"
             data-testid="quick-chat-input"
           />
+          <button
+            type="button"
+            className={`quick-chat-bar__mic${isRecording ? " is-recording" : ""}`}
+            onPointerDown={handlePttPointerDown}
+            onPointerUp={onStopVoiceCapture}
+            onPointerCancel={onStopVoiceCapture}
+            onPointerLeave={() => {
+              if (isRecording) {
+                onStopVoiceCapture();
+              }
+            }}
+            title="按住说话"
+            aria-label="按住说话"
+            aria-pressed={isRecording}
+            data-testid="quick-ptt-btn"
+          >
+            <DockIcon name="mic" />
+          </button>
           <button
             type="submit"
             className="quick-chat-bar__send"

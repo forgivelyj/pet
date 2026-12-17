@@ -16,14 +16,9 @@ import {
 } from "react";
 import {
   normalizeCostumeSettings,
-  resolveCostumePreset,
   resolveVoiceSettings,
   testLlmConnection,
   type PetAppSettings,
-  type PetCostumeEyewear,
-  type PetCostumeHat,
-  type PetCostumeNeckwear,
-  type PetCostumeSettings,
   type PetVoiceSettings,
   type TtsProvider,
 } from "../ws/localBrain";
@@ -81,12 +76,36 @@ const GESTURE_GUIDE: ReadonlyArray<{
   title: string;
   desc: string;
 }> = [
-  { icon: "🫶", title: "摸头 / 揉头", desc: "单击摸头飘爱心，鼠标在头上轻柔来回划动触发呼噜撒娇" },
-  { icon: "🔔", title: "点击金铃铛", desc: "发出叮铃反馈，立刻吸引猫咪注意力进入倾听态" },
-  { icon: "🐾", title: "戳肚皮 / 捏尾巴", desc: "触发奶牛猫专属护肚皮惊讶与傲娇吐槽反应" },
-  { icon: "🌀", title: "拎起与摇晃", desc: "拖动时进入悬空摇摆姿态，快速左右晃动触发蚊香眼眩晕" },
-  { icon: "🧲", title: "贴边吸附", desc: "拖至屏幕边缘 36px 内松手，自动整齐吸附并 Q 弹落地" },
-  { icon: "🐟", title: "投喂与拖放文件", desc: "悬浮栏一键投喂小鱼干，或直接拖入代码/图片/文档给猫看" },
+  {
+    icon: "✦",
+    title: "摸头 / 戳耳朵 / 身体",
+    desc: "摸头飘爱心、戳耳抖耳、戳尾甩尾、戳爪甩爪，连戳肚子三次会护肚逃跑",
+  },
+  {
+    icon: "✦",
+    title: "投喂与拖放",
+    desc: "底栏一键投喂小鱼干触发抖耳欢呼；也可直接拖入代码/图片/文档给猫看",
+  },
+  {
+    icon: "✦",
+    title: "情境拎起与摇晃",
+    desc: "走动时拎后颈、正面拎起傲娇或张牙舞爪逃跑探头，快速摇晃触发蚊香眼",
+  },
+  {
+    icon: "✦",
+    title: "屏底扒边 & 左右探头",
+    desc: "拖至屏幕底部双爪扒边张望、拖至左右屏边探头，并可一键开启免打扰",
+  },
+  {
+    icon: "✦",
+    title: "窗口边缘趴伏",
+    desc: "拖到非全屏窗口顶部边缘松手，前爪自然搭在窗口上沿安静陪伴",
+  },
+  {
+    icon: "✦",
+    title: "换装 & 小憩",
+    desc: "底栏点击服装图标切换原版 / 绅士 / 淑女；一键小憩·免打扰，5 分钟无互动自动入睡",
+  },
 ];
 
 export function SettingsWindow({
@@ -105,8 +124,8 @@ export function SettingsWindow({
   const [roamingEnabled, setRoamingEnabled] = useState(
     settings.roamingEnabled !== false,
   );
-  const [costume, setCostume] = useState<PetCostumeSettings>(() =>
-    normalizeCostumeSettings(settings.costume),
+  const [alwaysOnTop, setAlwaysOnTop] = useState(
+    settings.alwaysOnTop !== false,
   );
   const [showApiKey, setShowApiKey] = useState(false);
 
@@ -152,14 +171,16 @@ export function SettingsWindow({
       voice: resolveVoiceSettings(voice),
       roamingEnabled,
       windowPerchEnabled: false,
-      costume: normalizeCostumeSettings(costume),
+      alwaysOnTop,
+      costume: normalizeCostumeSettings(settings.costume),
     }),
     [
-      costume,
+      alwaysOnTop,
       llmApiKey,
       llmBaseUrl,
       llmModel,
       roamingEnabled,
+      settings.costume,
       voice,
       wsUrl,
     ],
@@ -246,7 +267,7 @@ export function SettingsWindow({
           className={`settings-tab${activeTab === "ai" ? " is-active" : ""}`}
           onClick={() => setActiveTab("ai")}
         >
-          🤖 AI 模型
+          AI 模型
         </button>
         <button
           type="button"
@@ -255,7 +276,7 @@ export function SettingsWindow({
           className={`settings-tab${activeTab === "voice" ? " is-active" : ""}`}
           onClick={() => setActiveTab("voice")}
         >
-          🔊 语音与音色
+          语音与音色
         </button>
         <button
           type="button"
@@ -264,7 +285,7 @@ export function SettingsWindow({
           className={`settings-tab${activeTab === "guide" ? " is-active" : ""}`}
           onClick={() => setActiveTab("guide")}
         >
-          🐾 互动指南
+          互动与行为
         </button>
         <button
           type="button"
@@ -273,7 +294,7 @@ export function SettingsWindow({
           className={`settings-tab${activeTab === "advanced" ? " is-active" : ""}`}
           onClick={() => setActiveTab("advanced")}
         >
-          🔌 后端服务
+          后端服务
         </button>
       </nav>
 
@@ -592,7 +613,7 @@ export function SettingsWindow({
           <div className="settings-section-stack">
             <div className="settings-card">
               <div className="settings-card__header">
-                <span className="settings-card__title">蝙蝠侠奶牛猫互动指南</span>
+                <span className="settings-card__title">猫咪互动指南</span>
                 <span className="settings-card__hint">透明区域自动鼠标穿透，不挡底层按钮</span>
               </div>
               <div className="settings-guide-grid">
@@ -610,130 +631,28 @@ export function SettingsWindow({
 
             <div className="settings-card">
               <div className="settings-card__header">
-                <span className="settings-card__title">🎭 装扮自由混搭（进阶）</span>
-                <span className="settings-note" style={{ margin: 0 }}>
-                  {resolveCostumePreset(costume) === "classic"
-                    ? "当前：原版"
-                    : resolveCostumePreset(costume) === "nova_gentleman"
-                      ? "当前：NOVA 绅士"
-                      : resolveCostumePreset(costume) === "nova_lady"
-                        ? "当前：NOVA 淑女"
-                        : "当前：自定义混搭"}
-                </span>
-              </div>
-              <p className="settings-note" style={{ marginBottom: 10 }}>
-                原版 / 绅士 / 淑女三套预设可直接在猫咪右键菜单一键切换；这里用于自由单件混搭。
-              </p>
-              <div className="settings-field-row" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <label className="settings-field">
-                  <span className="settings-label">头饰（Hat）</span>
-                  <select
-                    className="settings-input"
-                    value={costume.hat}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        hat: e.target.value as PetCostumeHat,
-                      }))
-                    }
-                  >
-                    <option value="none">无头饰</option>
-                    <option value="gentleman_red">🎩 深绯红天鹅绒礼帽</option>
-                    <option value="lady_rose">🌹 墨绿玫瑰羽帽</option>
-                  </select>
-                </label>
-                <label className="settings-field">
-                  <span className="settings-label">眼饰（Eyewear）</span>
-                  <select
-                    className="settings-input"
-                    value={costume.eyewear}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        eyewear: e.target.value as PetCostumeEyewear,
-                      }))
-                    }
-                  >
-                    <option value="none">无眼饰</option>
-                    <option value="monocle">🧐 复古金边单片眼镜</option>
-                  </select>
-                </label>
-              </div>
-              <label className="settings-field" style={{ marginTop: 10 }}>
-                <span className="settings-label">礼服上衣 / 短披肩（不挡四爪，行走自如）</span>
-                <select
-                  className="settings-input"
-                  value={costume.neckwear}
-                  onChange={(e) =>
-                    setCostume((prev) => ({
-                      ...prev,
-                      neckwear: e.target.value as PetCostumeNeckwear,
-                    }))
-                  }
-                >
-                  <option value="none">无服饰（保留经典红项圈金铃铛）</option>
-                  <option value="gentleman_coat">🧥 NOVA 绅士墨绿鎏金礼服上衣</option>
-                  <option value="lady_capelet">🧣 NOVA 淑女珍珠链蕾丝短披肩</option>
-                </select>
-              </label>
-              <div
-                className="settings-field-row"
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 10,
-                  marginTop: 10,
-                }}
-              >
-                <label className="settings-field">
-                  <span className="settings-label">尾巴饰品（随摇尾摆动）</span>
-                  <select
-                    className="settings-input"
-                    value={costume.tailwear ?? "none"}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        tailwear: e.target.value as "none" | "lady_star_lace",
-                      }))
-                    }
-                  >
-                    <option value="none">无尾饰</option>
-                    <option value="lady_star_lace">✦ 蕾丝金环八芒星尾饰</option>
-                  </select>
-                </label>
-                <label className="settings-field">
-                  <span className="settings-label">前爪饰品（Paw Cuffs）</span>
-                  <select
-                    className="settings-input"
-                    value={costume.pawwear ?? "none"}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        pawwear: e.target.value as "none" | "lady_cuffs",
-                      }))
-                    }
-                  >
-                    <option value="none">无爪饰</option>
-                    <option value="lady_cuffs">🎀 奶油蕾丝珍珠前爪环</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-
-            <div className="settings-card">
-              <div className="settings-card__header">
-                <span className="settings-card__title">自主漫步与行为</span>
-                <label className="settings-switch">
-                  <input
-                    type="checkbox"
-                    checked={roamingEnabled}
-                    onChange={(e) => setRoamingEnabled(e.target.checked)}
-                  />
-                  <span>{roamingEnabled ? "已开启自由漫步" : "已暂停漫步"}</span>
-                </label>
+                <span className="settings-card__title">行为与窗口</span>
+                <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={roamingEnabled}
+                      onChange={(e) => setRoamingEnabled(e.target.checked)}
+                    />
+                    <span>自由漫步</span>
+                  </label>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={alwaysOnTop}
+                      onChange={(e) => setAlwaysOnTop(e.target.checked)}
+                    />
+                    <span>窗口置顶</span>
+                  </label>
+                </div>
               </div>
               <p className="settings-note">
-                开启后，猫咪在安静待机时会每隔约 60 秒自主在桌面上散步、摇尾巴，走到屏幕左右边缘时还会顺势俏皮探头；鼠标靠近、拖动、对话或小憩时会自动停下。
+                开启自由漫步后，猫咪待机约 60 秒会自主散步、走到屏边顺势探头；窗口默认保持置顶，也可在此随时切换。
               </p>
             </div>
 
