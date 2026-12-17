@@ -15,7 +15,6 @@ import {
   type ReactElement,
 } from "react";
 import {
-  COSTUME_PRESETS,
   normalizeCostumeSettings,
   resolveCostumePreset,
   resolveVoiceSettings,
@@ -106,9 +105,6 @@ export function SettingsWindow({
   const [roamingEnabled, setRoamingEnabled] = useState(
     settings.roamingEnabled !== false,
   );
-  const [windowPerchEnabled, setWindowPerchEnabled] = useState(
-    settings.windowPerchEnabled !== false,
-  );
   const [costume, setCostume] = useState<PetCostumeSettings>(() =>
     normalizeCostumeSettings(settings.costume),
   );
@@ -155,7 +151,7 @@ export function SettingsWindow({
       llmModel: llmModel.trim() || "gpt-4o-mini",
       voice: resolveVoiceSettings(voice),
       roamingEnabled,
-      windowPerchEnabled,
+      windowPerchEnabled: false,
       costume: normalizeCostumeSettings(costume),
     }),
     [
@@ -165,7 +161,6 @@ export function SettingsWindow({
       llmModel,
       roamingEnabled,
       voice,
-      windowPerchEnabled,
       wsUrl,
     ],
   );
@@ -615,10 +610,10 @@ export function SettingsWindow({
 
             <div className="settings-card">
               <div className="settings-card__header">
-                <span className="settings-card__title">🎭 NOVA 沉浸剧场装扮（2D 分层混搭）</span>
+                <span className="settings-card__title">🎭 装扮自由混搭（进阶）</span>
                 <span className="settings-note" style={{ margin: 0 }}>
                   {resolveCostumePreset(costume) === "classic"
-                    ? "当前：原版经典"
+                    ? "当前：原版"
                     : resolveCostumePreset(costume) === "nova_gentleman"
                       ? "当前：NOVA 绅士"
                       : resolveCostumePreset(costume) === "nova_lady"
@@ -626,41 +621,9 @@ export function SettingsWindow({
                         : "当前：自定义混搭"}
                 </span>
               </div>
-              <div className="settings-presets" style={{ marginBottom: 10 }}>
-                <button
-                  type="button"
-                  className={`settings-preset-btn${
-                    resolveCostumePreset(costume) === "classic"
-                      ? " settings-preset-btn--active"
-                      : ""
-                  }`}
-                  onClick={() => setCostume({ ...COSTUME_PRESETS.classic })}
-                >
-                  🐱 原版奶牛猫
-                </button>
-                <button
-                  type="button"
-                  className={`settings-preset-btn${
-                    resolveCostumePreset(costume) === "nova_gentleman"
-                      ? " settings-preset-btn--active"
-                      : ""
-                  }`}
-                  onClick={() => setCostume({ ...COSTUME_PRESETS.nova_gentleman })}
-                >
-                  🎩 NOVA 绅士
-                </button>
-                <button
-                  type="button"
-                  className={`settings-preset-btn${
-                    resolveCostumePreset(costume) === "nova_lady"
-                      ? " settings-preset-btn--active"
-                      : ""
-                  }`}
-                  onClick={() => setCostume({ ...COSTUME_PRESETS.nova_lady })}
-                >
-                  🌹 NOVA 淑女
-                </button>
-              </div>
+              <p className="settings-note" style={{ marginBottom: 10 }}>
+                原版 / 绅士 / 淑女三套预设可直接在猫咪右键菜单一键切换；这里用于自由单件混搭。
+              </p>
               <div className="settings-field-row" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <label className="settings-field">
                   <span className="settings-label">头饰（Hat）</span>
@@ -770,24 +733,7 @@ export function SettingsWindow({
                 </label>
               </div>
               <p className="settings-note">
-                开启后，猫咪在安静待机时会每隔十余秒自主在桌面上左右散步、摇尾巴、遇到屏幕边缘自动转身；鼠标靠近、拖动、对话或免打扰时会自动停下。
-              </p>
-            </div>
-
-            <div className="settings-card">
-              <div className="settings-card__header">
-                <span className="settings-card__title">窗口边缘趴伏（桌面窗口交互）</span>
-                <label className="settings-switch">
-                  <input
-                    type="checkbox"
-                    checked={windowPerchEnabled}
-                    onChange={(e) => setWindowPerchEnabled(e.target.checked)}
-                  />
-                  <span>{windowPerchEnabled ? "已开启窗口趴伏" : "已关闭窗口趴伏"}</span>
-                </label>
-              </div>
-              <p className="settings-note">
-                开启后，把猫咪拖到任意非全屏应用窗口（浏览器、IDE、聊天窗等）顶部边缘附近松手，它会自动趴在窗口上沿陪伴你，并跟随窗口移动（自动避让右上角关闭按钮）。
+                开启后，猫咪在安静待机时会每隔约 60 秒自主在桌面上散步、摇尾巴，走到屏幕左右边缘时还会顺势俏皮探头；鼠标靠近、拖动、对话或小憩时会自动停下。
               </p>
             </div>
 

@@ -319,7 +319,7 @@ export function shouldFlushOnAudioEnd(
   return true;
 }
 
-export const AUTO_NAP_IDLE_MS = 360_000;
+export const AUTO_NAP_IDLE_MS = 300_000;
 /** Delay (ms) in Stage-1 sitting drowsy sleep before lying down into Stage-2 deep sleep. */
 export const DEEP_SLEEP_DELAY_MS = 30_000;
 
@@ -441,13 +441,6 @@ export function selectDragReaction(
     text: "哼…谁准你随便抱本喵的，快放我下来喵！",
   };
 }
-
-const COSTUME_PRESET_LABELS: Record<PetCostumePreset, string> = {
-  classic: "原版经典",
-  nova_gentleman: "🎩 NOVA 绅士",
-  nova_lady: "🌹 NOVA 淑女",
-  custom: "✨ 自由混搭",
-};
 
 export function App(props: AppProps): ReactElement {
   const isSettingsWindow =
@@ -1116,7 +1109,15 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         return;
       }
       markUserInteraction();
-      if (zone === "bell") {
+      if (zone === "ears") {
+        emitPlayfulReaction(
+          isDoubleTap ? "happy" : "shy",
+          "wiggle",
+          isDoubleTap
+            ? "耳朵要起飞啦喵~ 呼呼~ ✨"
+            : "哎呀别捏我耳朵啦，痒痒的喵~ ✨",
+        );
+      } else if (zone === "bell") {
         emitPlayfulReaction(
           "listening",
           "wiggle",
@@ -1671,21 +1672,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     }
   }, [appSettings.costume, emitPlayfulReaction, sleepStage]);
 
-  // 6c. Phase 4 Shimeji-style application window perching
-  const windowPerchEnabled = appSettings.windowPerchEnabled !== false;
+  // 6c. Passive taskbar / start-bar & intentional window-rim perching (zero menu/settings clutter)
   const [isPerchedOnWindow, setIsPerchedOnWindow] = useState(false);
 
   useEffect(() => {
-    void tauriBridge.setWindowPerchEnabled(windowPerchEnabled);
-    if (!windowPerchEnabled) {
-      setIsPerchedOnWindow(false);
-    }
-  }, [windowPerchEnabled]);
-
-  useEffect(() => {
+    void tauriBridge.setWindowPerchEnabled(true);
     let disposed = false;
     let unlisten: UnlistenFn | null = null;
-
     void tauriBridge
       .listenPlatformEvent<WindowPerchChangedPayload>(
         PET_PLATFORM_EVENTS.WINDOW_PERCH_CHANGED,
@@ -1696,15 +1689,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           const perched = Boolean(payload.perched);
           setIsPerchedOnWindow(perched);
           if (perched) {
-            const rawTitle = payload.window_title?.trim() ?? "";
-            const shortTitle =
-              rawTitle.length > 14 ? `${rawTitle.slice(0, 14)}…` : rawTitle;
+            const title = payload.window_title?.trim() ?? "";
             emitPlayfulReaction(
               "happy",
               "bounce",
-              shortTitle
-                ? `趴在「${shortTitle}」上看你忙活喵~ 🐾`
-                : "找到舒服的窗口边缘趴好啦喵~ 🐾",
+              title === "任务栏"
+                ? "前爪搭在任务栏上沿歇一会儿喵~ 🐾"
+                : "正好趴在窗口边缘看你忙活喵~ 🐾",
             );
           }
         },
@@ -1725,7 +1716,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   // 6d. Phase 2 autonomous desktop roaming (native 60Hz smooth Rust movement + 4-frame walk cycle)
   const roamingEnabled = appSettings.roamingEnabled !== false;
-  const roamStateRef = useRef<RoamState>(createInitialRoamState(20));
+  const roamStateRef = useRef<RoamState>(createInitialRoamState(40));
   const lastSentRoamVxRef = useRef(0);
   const [roamUi, setRoamUi] = useState<{
     isWalking: boolean;
@@ -1769,6 +1760,30 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               return;
             }
             const nextFacing: -1 | 1 = payload.facing < 0 ? -1 : 1;
+            // 35% natural chance to pause at the screen edge and peek playfully before returning
+            if (canRoamRef.current && Math.random() < 0.35) {
+              const side: "left" | "right" = nextFacing > 0 ? "left" : "right";
+              const pose = Math.random() < 0.65 ? "normal" : "timid";
+              roamStateRef.current = createInitialRoamState(55);
+              lastSentRoamVxRef.current = 0;
+              void tauriBridge.setRoamVelocity(0);
+              setRoamUi((prev) => ({ ...prev, isWalking: false, facing: nextFacing }));
+              void tauriBridge.moveToScreenEdge(side, 0.04);
+              setEdgePeek({ side, pose });
+              emitPlayfulReaction(
+                pose === "timid" ? "shy" : "listening",
+                "none",
+                pose === "timid"
+                  ? "走到屏边啦…悄悄瞄一眼你在干嘛喵？"
+                  : "散步到屏边，探个头陪你呀喵~",
+              );
+              clearEdgePeekTimers();
+              const autoReturn = window.setTimeout(() => {
+                returnFromEdgePeek(false);
+              }, 6500);
+              edgePeekTimersRef.current.push(autoReturn);
+              return;
+            }
             roamStateRef.current = {
               ...roamStateRef.current,
               facing: nextFacing,
@@ -1869,62 +1884,25 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const activeCostumePreset = resolveCostumePreset(appSettings.costume);
 
-  const handleCycleCostumePreset = useCallback(() => {
-    setContextMenu(null);
-    markUserInteraction();
-    const order: Array<Exclude<PetCostumePreset, "custom">> = [
-      "classic",
-      "nova_gentleman",
-      "nova_lady",
-    ];
-    const curIdx = order.indexOf(
-      activeCostumePreset === "custom" ? "classic" : activeCostumePreset,
-    );
-    const nextPreset = order[(curIdx + 1) % order.length] ?? "classic";
-    const nextCostume = { ...COSTUME_PRESETS[nextPreset] };
-    handleSaveAppSettings({
-      ...appSettings,
-      costume: nextCostume,
-    });
-    const line =
-      nextPreset === "nova_gentleman"
-        ? "戴上绯红礼帽与单片眼镜，本喵现在是 NOVA 剧场绅士喵！🎩"
-        : nextPreset === "nova_lady"
-          ? "换上维多利亚短披肩和玫瑰羽帽，今天优雅登场喵~ 🌹"
-          : "换回经典蝙蝠侠奶牛猫造型啦，轻松自在喵！🐱";
-    emitPlayfulReaction("happy", "bounce", line);
-  }, [
-    activeCostumePreset,
-    appSettings,
-    emitPlayfulReaction,
-    handleSaveAppSettings,
-    markUserInteraction,
-  ]);
-
-  const handleMenuPerchAction = useCallback(() => {
-    setContextMenu(null);
-    markUserInteraction();
-    if (isPerchedOnWindow) {
-      setIsPerchedOnWindow(false);
-      void tauriBridge.detachWindowPerch();
-      emitPlayfulReaction("happy", "bounce", "跳下来活动活动筋骨喵~ 🐾");
-      return;
-    }
-    if (!tauriBridge.isTauriRuntime()) {
-      setIsPerchedOnWindow(true);
-      emitPlayfulReaction("happy", "bounce", "找到舒服的窗口边缘趴好啦喵~ 🐾");
-      return;
-    }
-    void tauriBridge.tryPerchOnNearbyWindow().then((res) => {
-      if (!res?.perched) {
-        emitPlayfulReaction(
-          "listening",
-          "nod",
-          "附近没有可趴伏的窗口顶部，把我拖到任意非全屏窗口上沿试试喵~",
-        );
-      }
-    });
-  }, [emitPlayfulReaction, isPerchedOnWindow, markUserInteraction]);
+  const handleSelectCostumePreset = useCallback(
+    (nextPreset: Exclude<PetCostumePreset, "custom">) => {
+      setContextMenu(null);
+      markUserInteraction();
+      const nextCostume = { ...COSTUME_PRESETS[nextPreset] };
+      handleSaveAppSettings({
+        ...appSettings,
+        costume: nextCostume,
+      });
+      const line =
+        nextPreset === "nova_gentleman"
+          ? "戴上绯红礼帽与单片眼镜，本喵现在是 NOVA 剧场绅士喵！🎩"
+          : nextPreset === "nova_lady"
+            ? "换上维多利亚短披肩和玫瑰羽帽，今天优雅登场喵~ 🌹"
+            : "换回经典蝙蝠侠奶牛猫造型啦，轻松自在喵！🐱";
+      emitPlayfulReaction("happy", "bounce", line);
+    },
+    [appSettings, emitPlayfulReaction, handleSaveAppSettings, markUserInteraction],
+  );
 
   // Subscribe to Rust drag-shake, drag-end, native file-drop, and cross-window settings sync events
   useEffect(() => {
@@ -2302,7 +2280,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         </div>
       )}
 
-      {/* Right-Click Context Menu (Minimal & zero overlap with bottom QuickActionDock) */}
+      {/* Right-Click Context Menu (Ultra-minimal: 3-outfit switcher + window always-on-top) */}
       {contextMenu !== null && (
         <div
           ref={contextMenuRef}
@@ -2316,68 +2294,52 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           onMouseLeave={() => setIsHoveringContextMenu(false)}
           onContextMenu={(event) => event.preventDefault()}
         >
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              activeCostumePreset !== "classic" ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-cycle-costume"
-            onClick={handleCycleCostumePreset}
+          <div className="context-menu__section-label">NOVA 装扮</div>
+          <div
+            className="context-menu__costume-row"
+            role="group"
+            aria-label="切换装扮预设"
+            data-testid="menu-costume-switcher"
           >
-            <span>切换 NOVA 装扮</span>
-            <span className="context-menu__shortcut">
-              {COSTUME_PRESET_LABELS[activeCostumePreset]}
-            </span>
-          </button>
+            {(
+              [
+                { id: "classic", label: "原版" },
+                { id: "nova_gentleman", label: "绅士" },
+                { id: "nova_lady", label: "淑女" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={activeCostumePreset === item.id}
+                className={`context-menu__pill${
+                  activeCostumePreset === item.id ? " is-active" : ""
+                }`}
+                data-testid={`menu-costume-${item.id}`}
+                onClick={() => handleSelectCostumePreset(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              edgePeek !== null ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-edge-peek"
-            onClick={() => {
-              setContextMenu(null);
-              markUserInteraction();
-              if (edgePeek !== null) {
+          {edgePeek !== null && (
+            <button
+              type="button"
+              role="menuitem"
+              className="context-menu__item context-menu__item--active"
+              data-testid="menu-edge-peek"
+              onClick={() => {
+                setContextMenu(null);
+                markUserInteraction();
                 returnFromEdgePeek(true);
-                return;
-              }
-              const side: "left" | "right" = Math.random() < 0.5 ? "left" : "right";
-              const pose = Math.random() < 0.5 ? "normal" : "timid";
-              void tauriBridge.moveToScreenEdge(side, 0.04);
-              setEdgePeek({ side, pose });
-              emitPlayfulReaction(
-                pose === "timid" ? "shy" : "listening",
-                "none",
-                pose === "timid"
-                  ? "悄悄瞄一眼…在忙什么呢喵？"
-                  : "探个头出来陪你呀喵~ 👀",
-              );
-            }}
-          >
-            <span>{edgePeek !== null ? "从屏边回来" : "屏边悄悄探头"}</span>
-            <span className="context-menu__shortcut">
-              {edgePeek !== null ? "返回" : "探头"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              isPerchedOnWindow ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-perch-action"
-            onClick={handleMenuPerchAction}
-          >
-            <span>{isPerchedOnWindow ? "从窗口跳下" : "趴到附近窗口"}</span>
-            <span className="context-menu__shortcut">
-              {isPerchedOnWindow ? "跳下" : "趴伏"}
-            </span>
-          </button>
+              }}
+            >
+              <span>叫它回到桌面</span>
+              <span className="context-menu__shortcut">回来</span>
+            </button>
+          )}
 
           {isSleepy && (
             <button

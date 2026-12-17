@@ -53,7 +53,7 @@ describe("Phase 1 idle state & blink sprites", () => {
     for (const [emotion, expected] of cases) {
       expect(getEmotionDecayMs(emotion)).toBe(expected);
     }
-    expect(AUTO_NAP_IDLE_MS).toBe(360_000);
+    expect(AUTO_NAP_IDLE_MS).toBe(300_000);
   });
 
   it("registers a dedicated blink sprite distinct from sleepy and idle", () => {

@@ -27,6 +27,8 @@ const EDGE_SNAP_THRESHOLD_PX: i32 = 36;
 const EDGE_SNAP_MARGIN_PX: i32 = 8;
 const HIT_RECT_PADDING_PX: f64 = 6.0;
 const WINDOW_PERCH_SNAP_DIST_LOGICAL: f64 = 90.0;
+const TASKBAR_PERCH_SNAP_DIST_LOGICAL: f64 = 52.0;
+const TASKBAR_PERCH_WINDOW_ID: u64 = 0;
 
 /// Event emitted to the frontend whenever click-through lock is toggled from the system tray.
 pub const EVENT_CLICK_THROUGH_LOCK_CHANGED: &str = "pet://click_through_lock_changed";
@@ -709,9 +711,39 @@ fn try_snap_perch_to_nearby_window(
     let max_snap_px = (WINDOW_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
     let mon_pos = monitor.position();
     let mon_size = monitor.size();
-
-    let windows = window_perch::list_visible_app_windows(std::process::id());
     let cat_box = interaction.get_cat_visual_box();
+
+    // Priority 1: Taskbar / Start-bar top rim (always present & reliable across Windows/macOS/Linux)
+    let work_area = monitor.work_area();
+    let work_bottom = work_area.position.y + work_area.size.height as i32;
+    let cat_top_px = (cat_box.top * scale).round() as i32;
+    let cat_h_px = (cat_box.height * scale).round().max(40.0) as i32;
+    let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
+    let taskbar_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
+    if (paw_bottom_y - work_bottom).abs() <= taskbar_snap_px {
+        let paw_overlap = (8.0 * scale).round() as i32;
+        let perch_y = (work_bottom - (cat_top_px + cat_h_px) + paw_overlap)
+            .clamp(mon_pos.y, mon_pos.y + mon_size.height as i32 - size.height as i32);
+        let target = window_perch::PerchTarget {
+            window_id: TASKBAR_PERCH_WINDOW_ID,
+            window_title: "任务栏".to_string(),
+            perch_x: pos.x,
+            perch_y,
+            offset_x: 0,
+        };
+        interaction.set_roam_vx(0.0);
+        let _ = window.set_position(PhysicalPosition::new(target.perch_x, target.perch_y));
+        let payload = window_perch::WindowPerchChangedPayload {
+            perched: true,
+            window_title: Some(target.window_title.clone()),
+        };
+        perch_state.set_active(Some(target));
+        let _ = app.emit(EVENT_WINDOW_PERCH_CHANGED, payload.clone());
+        return Some(payload);
+    }
+
+    // Priority 2: Intentional drop right onto a visible non-occluded app window top rim
+    let windows = window_perch::list_visible_app_windows(std::process::id());
     let target = window_perch::find_best_perch_target(
         pos.x,
         pos.y,
@@ -806,6 +838,9 @@ fn spawn_window_perch_tracker(app: AppHandle) {
         let Some(active) = perch_state.get_active() else {
             continue;
         };
+        if active.window_id == TASKBAR_PERCH_WINDOW_ID {
+            continue;
+        }
         let interaction = app.state::<OverlayInteractionState>();
         if interaction.is_drag_active() || !perch_state.is_enabled() {
             continue;

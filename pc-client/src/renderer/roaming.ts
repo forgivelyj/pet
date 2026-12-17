@@ -21,13 +21,13 @@ export interface RoamState {
 }
 
 export const DEFAULT_ROAM_SPEED_PX_SEC = 58;
-const MIN_REST_SEC = 30;
-const MAX_REST_SEC = 55;
+const MIN_REST_SEC = 55;
+const MAX_REST_SEC = 65;
 const MIN_WALK_SEC = 3.2;
 const MAX_WALK_SEC = 6.8;
-const POST_INTERACTION_COOLDOWN_SEC = 14;
+const POST_INTERACTION_COOLDOWN_SEC = 20;
 
-export function createInitialRoamState(initialRestSec = 20): RoamState {
+export function createInitialRoamState(initialRestSec = 40): RoamState {
   return {
     mode: "resting",
     facing: 1,

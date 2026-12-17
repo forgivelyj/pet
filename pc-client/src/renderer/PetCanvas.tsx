@@ -64,7 +64,7 @@ const DRAG_THRESHOLD_PX = 5;
 const MAX_DPR = 3;
 const PAT_RIPPLE_DURATION_SEC = 0.48;
 
-export type PetBodyZone = "head" | "belly" | "bell" | "tail";
+export type PetBodyZone = "head" | "ears" | "belly" | "bell" | "tail";
 
 export interface PetEdgePeekState {
   side: "left" | "right";
@@ -363,6 +363,12 @@ export function hitTestPetCharacter(
       zone = "tail";
     } else if (ly >= g.unit * 0.12) {
       zone = "belly";
+    } else if (
+      ly <= -g.unit * 0.2 &&
+      Math.abs(lx) >= g.unit * 0.09 &&
+      Math.abs(lx) <= spriteHalf * 0.94
+    ) {
+      zone = "ears";
     } else {
       zone = "head";
     }
@@ -370,7 +376,11 @@ export function hitTestPetCharacter(
 
   const overCharacter = inHeadRegion || inCollar || inDndBadge || inSpriteBounds;
 
-  return { overCharacter, inHeadRegion: inHeadRegion || zone === "head", zone };
+  return {
+    overCharacter,
+    inHeadRegion: inHeadRegion || zone === "head" || zone === "ears",
+    zone,
+  };
 }
 
 /* --------------------------------------------------------------------------
@@ -1307,6 +1317,7 @@ function drawPetFrame(
     facingDir: -1 | 1;
     walkPhaseRad: number;
     idleTiltRad: number;
+    earFlutterSec: number;
     sprite: CanvasImageSource | null;
     prevSprite: CanvasImageSource | null;
     tailSprite: HTMLImageElement | null;
@@ -1386,9 +1397,23 @@ function drawPetFrame(
     }
   }
 
+  // Lively double-bounce ear-perk / "耳朵起飞" elastic motion (fish treat & ear click)
+  const earFlutterNorm = clamp(options.earFlutterSec / 0.78, 0, 1);
+  const earFlutterEnv =
+    earFlutterNorm > 0
+      ? Math.sin((1 - earFlutterNorm) * Math.PI) * (0.35 + earFlutterNorm * 0.65)
+      : 0;
+  const earFlapWave =
+    earFlutterNorm > 0
+      ? Math.sin((1 - earFlutterNorm) * Math.PI * 5.5) * earFlutterEnv
+      : 0;
+  const earPerkScaleX = 1 - Math.abs(earFlapWave) * 0.022;
+  const earPerkScaleY = 1 + Math.abs(earFlapWave) * 0.042;
+  const earPerkTiltRad = earFlapWave * 0.052;
+
   // Anchor breathing scale near the paws so the feet stay planted while the chest rises naturally
-  const finalScaleX = body.scaleX * dragStretchX * walkSquashX;
-  const finalScaleY = body.scaleY * dragStretchY * walkSquashY;
+  const finalScaleX = body.scaleX * dragStretchX * walkSquashX * earPerkScaleX;
+  const finalScaleY = body.scaleY * dragStretchY * walkSquashY * earPerkScaleY;
   const pawsAnchorY = g.bodyH * 0.62;
   const breathAnchorCompY = options.isDragging ? 0 : (1 - finalScaleY) * pawsAnchorY;
 
@@ -1397,7 +1422,9 @@ function drawPetFrame(
     g.cx + body.offsetX * g.bodyW,
     g.cy + body.offsetY * g.bodyH + dragLiftY + walkBobY + breathAnchorCompY,
   );
-  ctx.rotate(body.rotationRad + dragSwayRad + options.idleTiltRad + walkRollRad);
+  ctx.rotate(
+    body.rotationRad + dragSwayRad + options.idleTiltRad + walkRollRad + earPerkTiltRad,
+  );
   ctx.scale(finalScaleX, finalScaleY);
 
   const sprite = options.sprite;
@@ -1607,6 +1634,52 @@ function drawPetFrame(
       const bellY = drawY + spriteSize * (options.isWalking && !options.tailSprite ? 0.675 : 0.625);
       ctx.fillStyle = `rgba(255, 251, 235, ${clamp(bellSparkle * 0.85, 0, 0.9).toFixed(3)})`;
       drawFourPointStar(ctx, bellX + 1.5, bellY - 1.5, 4.2 * bellSparkle, 1.3 * bellSparkle);
+    }
+    // Layer 6b: Vintage antique-gold ear-flutter motion arcs ("耳朵起飞" & ear click)
+    if (earFlutterEnv > 0.04) {
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      const earAlpha = clamp(earFlutterEnv * 0.92, 0, 0.92);
+      const flutterSpread = Math.abs(earFlapWave) * 5.2;
+      const earArcY = drawY + spriteSize * 0.21 - flutterSpread * 0.55;
+      ctx.strokeStyle = `rgba(243, 213, 128, ${earAlpha.toFixed(3)})`;
+      ctx.lineWidth = 1.65;
+      ctx.lineCap = "round";
+      for (const side of [-1, 1] as const) {
+        const baseX = drawX + spriteSize * (side < 0 ? 0.21 : 0.79) + side * flutterSpread;
+        // Inner & outer delicate motion arcs flanking the ear tips
+        ctx.beginPath();
+        ctx.arc(
+          baseX,
+          earArcY,
+          5.5,
+          side < 0 ? Math.PI * 0.72 : -Math.PI * 0.28,
+          side < 0 ? Math.PI * 1.28 : Math.PI * 0.28,
+        );
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(
+          baseX + side * 3.8,
+          earArcY - 2.4,
+          8.0,
+          side < 0 ? Math.PI * 0.78 : -Math.PI * 0.22,
+          side < 0 ? Math.PI * 1.22 : Math.PI * 0.22,
+        );
+        ctx.stroke();
+
+        // Tiny antique-gold four-point star above each fluttering ear
+        ctx.fillStyle = `rgba(255, 244, 198, ${(earAlpha * 0.9).toFixed(3)})`;
+        drawFourPointStar(
+          ctx,
+          baseX + side * 4.5,
+          earArcY - 9.5 - flutterSpread * 0.4,
+          3.4 * earAlpha,
+          1.1 * earAlpha,
+        );
+      }
+      ctx.restore();
     }
     ctx.restore();
 
@@ -2221,10 +2294,13 @@ export function PetCanvas({
     }
   }, [action, actionTriggerKey, controller]);
 
-  // Spawn fish treat + heart particles whenever user feeds the cat
+  const earFlutterRef = useRef<number>(0);
+
+  // Spawn fish treat + heart particles and trigger "耳朵起飞" ear flutter whenever user feeds the cat
   useEffect(() => {
     if (feedTriggerKey !== lastFeedKeyRef.current) {
       lastFeedKeyRef.current = feedTriggerKey;
+      earFlutterRef.current = 0.78;
       spawnParticles(width * 0.5, height * 0.42, [
         { symbol: "🐟", color: "#38bdf8", size: 20 },
         { symbol: "♥", color: "#fb7185", size: 14 },
@@ -2550,6 +2626,10 @@ export function PetCanvas({
           : opts.facingDir;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (earFlutterRef.current > 0) {
+        earFlutterRef.current = Math.max(0, earFlutterRef.current - dtSec);
+      }
+
       drawPetFrame(ctx, logicalW, logicalH, frame, {
         dndMode: opts.dndMode,
         connected: opts.connected,
@@ -2568,6 +2648,7 @@ export function PetCanvas({
         facingDir: effectiveFacingDir,
         walkPhaseRad: smoothWalkPhaseRad,
         idleTiltRad: idleTiltRad + drowsyNodRad,
+        earFlutterSec: earFlutterRef.current,
         sprite: nextSprite,
         prevSprite,
         tailSprite:
@@ -2647,6 +2728,11 @@ export function PetCanvas({
               ]
             : [{ symbol: "♥", color: "#fb7185", size: 15 }],
         );
+      } else if (zone === "ears") {
+        spawnParticles(x, y - 8, [
+          { symbol: "✦", color: "#f3d580", size: 15 },
+          { symbol: "✦", color: "#fde047", size: 11 },
+        ]);
       } else if (zone === "bell") {
         spawnParticles(x, y - 6, [
           { symbol: "♪", color: "#fbbf24", size: 16 },
@@ -2791,6 +2877,9 @@ export function PetCanvas({
         lastHeadTapMsRef.current = isDoubleTap ? 0 : now;
         emitPatRipple(x, y);
         emitZoneReactionParticles(zone, x, y, isDoubleTap);
+        if (zone === "ears") {
+          earFlutterRef.current = 0.78;
+        }
         if (zone === "head") {
           onPetHead?.(isDoubleTap ? 0.9 : DEFAULT_PET_HEAD_INTENSITY);
         }
