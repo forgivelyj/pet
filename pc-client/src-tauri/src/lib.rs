@@ -808,20 +808,24 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                 };
 
                 let scale = window.scale_factor().unwrap_or(1.0);
+                let lx = (cursor.x - pos.x as f64) / scale;
+                let ly = (cursor.y - pos.y as f64) / scale;
+                // Pause chasing when cursor is over the dock or exit pill so the user can effortlessly click to stop
+                let over_ui = interaction.is_point_hit(lx, ly);
                 let cat_box = interaction.get_cat_visual_box();
                 let cat_cx = pos.x as f64 + (cat_box.left + cat_box.width * 0.5) * scale;
                 let cat_cy = pos.y as f64 + (cat_box.top + cat_box.height * 0.5) * scale;
                 let dx = cursor.x - cat_cx;
                 let dy = cursor.y - cat_cy;
                 let dist = dx.hypot(dy);
-                let stop_radius = 54.0 * scale;
-                let reset_radius = 105.0 * scale;
+                let stop_radius = 64.0 * scale;
+                let reset_radius = 115.0 * scale;
 
                 if dist > reset_radius {
                     caught_emitted = false;
                 }
 
-                if dist > stop_radius {
+                if !over_ui && dist > stop_radius {
                     let facing = if dx >= 0.0 { 1 } else { -1 };
                     // Ease speed down smoothly as the cat approaches the dangling fish
                     let speed_factor = ((dist - stop_radius) / (110.0 * scale)).clamp(0.32, 1.0);
@@ -999,9 +1003,9 @@ fn try_snap_perch_to_nearby_window(
     let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
     let edge_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
     if (paw_bottom_y - work_bottom).abs() <= edge_snap_px || paw_bottom_y > work_bottom {
-        // Align the cat's chest/hind-paw resting line (~80% down the perch sprite) flush onto the bottom edge
-        // so the belly rests snugly on the rim while the two front paws drape naturally over it
-        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.80).round() as i32;
+        // Align the cat's belly/hind-paw resting line (~85% down the perch sprite) right onto the bottom edge
+        // so the belly sits snugly on the rim while the two front paws drape naturally over it
+        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.85).round() as i32;
         let max_y = mon_pos.y + mon_size.height as i32 - (cat_top_px + (32.0 * scale).round() as i32);
         let perch_y = (work_bottom - clinging_paw_y).clamp(mon_pos.y, max_y.max(mon_pos.y));
         let target = window_perch::PerchTarget {

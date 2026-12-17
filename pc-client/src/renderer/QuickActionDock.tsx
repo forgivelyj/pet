@@ -510,7 +510,7 @@ export function QuickActionDock({
               onToggleFishTease();
             }}
           >
-            逗猫追跑
+            逗猫棒
           </button>
         </div>
       )}

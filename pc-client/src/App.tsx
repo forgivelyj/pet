@@ -1193,14 +1193,65 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     count: 0,
     lastMs: 0,
   });
+  const isPerchedOnWindowRef = useRef(false);
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
+      markUserInteraction();
+      if (isFishTeaseRef.current) {
+        isFishTeaseRef.current = false;
+        setIsFishTeaseMode(false);
+        setFishChaseState({ chasing: false, facing: 1 });
+        void tauriBridge.setFishTeaseMode(false);
+        emitPlayfulReaction("happy", "bounce", "呼呼…抓到啦，逗猫棒收起来休息一下喵~ 🐟");
+        return;
+      }
+      const activeEdge = edgePeekRef.current;
+
+      // Double-clicking while peeking at a screen edge or perched on a window smoothly returns to sitting
+      if (isDoubleTap && activeEdge) {
+        returnFromEdgePeek(true);
+        return;
+      }
+      if (isDoubleTap && isPerchedOnWindowRef.current) {
+        void tauriBridge.detachWindowPerch();
+        emitPlayfulReaction("happy", "bounce", "好哒，本喵跳回桌面坐好陪你啦喵~ 🐾");
+        return;
+      }
+
+      // Side-edge peeking only exposes the head, so respond with peek-appropriate copy on single tap
+      if (activeEdge && activeEdge.side !== "bottom") {
+        emitPlayfulReaction(
+          "idle",
+          "wiggle",
+          "被你点到小脑袋啦~ 双击我我就慢慢走出来陪你喵！",
+        );
+        return;
+      }
+
       if (zone === "head") {
         // Head pats are already handled via onPetHead (L1/L2 pipeline).
         return;
       }
-      markUserInteraction();
+
+      // Facial micro-animations (wink / nose-scrunch / whisker-twitch) render in sitting pose;
+      // while clinging to the bottom edge or perched, reply with a cozy perched reaction instead.
+      const isPerchPose = activeEdge?.side === "bottom" || isPerchedOnWindowRef.current;
+      if (
+        isPerchPose &&
+        (zone === "eye_left" ||
+          zone === "eye_right" ||
+          zone === "nose" ||
+          zone === "mouth")
+      ) {
+        emitPlayfulReaction(
+          "idle",
+          "wiggle",
+          "本喵正乖乖趴着看你呢~ 双击我我就跳回桌面坐好喵！",
+        );
+        return;
+      }
+
       if (zone === "eye_left" || zone === "eye_right") {
         emitPlayfulReaction(
           "idle",
@@ -1300,6 +1351,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       appSettings.costume,
       emitPlayfulReaction,
       markUserInteraction,
+      returnFromEdgePeek,
       triggerFlailEscapeAndPeek,
     ],
   );
@@ -1779,7 +1831,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const isSleepy = intentState.emotion === "sleepy";
   const [sleepStage, setSleepStage] = useState<SleepStage>("awake");
-  const [sleepPhase, setSleepPhase] = useState<"none" | "closing_eyes" | "undressing">("none");
+  const [sleepPhase, setSleepPhase] = useState<
+    "none" | "closing_eyes" | "undressing" | "waking_up"
+  >("none");
   const [deepSleepPose, setDeepSleepPose] = useState<DeepSleepPose>(() =>
     selectDeepSleepPose(),
   );
@@ -1804,8 +1858,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     clearSleepSequenceTimers();
     if (isSleepy) {
       manualSleepActiveRef.current = false;
-      setSleepPhase("none");
-      setSleepStage("awake");
       markUserInteraction();
       handleSendEvent("dnd_changed", "quick_dock", {
         enabled: false,
@@ -1815,6 +1867,19 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         enabled: false,
         idle_seconds: 0,
       });
+
+      // Cozy wake-up stretch transition: sit up with eyes opening gradually -> bright awake!
+      setSleepStage("awake");
+      setSleepPhase("waking_up");
+      emitPlayfulReaction(
+        "idle",
+        "wiggle",
+        "唔…伸个大懒腰，睡得好香呀喵~ 要不要帮本喵挑身衣服穿呢？☀",
+      );
+      const tAwake = window.setTimeout(() => {
+        setSleepPhase("none");
+      }, 1100);
+      sleepSeqTimersRef.current.push(tAwake);
     } else {
       manualSleepActiveRef.current = true;
       handleSendEvent("dnd_changed", "quick_dock", {
@@ -1826,7 +1891,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         idle_seconds: 900,
       });
 
-      // Stage 0: Eyes close gradually bit by bit
+      // Stage 0: Eyes close gradually bit by bit (idle -> sleepy -> blink)
       setSleepStage("drowsy");
       setSleepPhase("closing_eyes");
       emitPlayfulReaction(
@@ -1835,7 +1900,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         "哈欠~ 眼皮一点点变沉啦，本喵准备睡一会儿喵~",
       );
 
-      // Stage 1: Speak about taking off outfit + cozy transition wiggle/sparkle
+      // Stage 1: Speak about taking off outfit + cozy transition wiggle, and actually remove clothes
       const isDressed = resolveCostumePreset(appSettings.costume) !== "classic";
       const tUndress = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
@@ -1849,6 +1914,18 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             ? "先把礼服和帽子脱下来收好，舒舒服服趴下睡一觉喵~ 💤"
             : "找个暖和的姿势蜷起来，舒舒服服睡一觉喵~ 💤",
         );
+        if (isDressed) {
+          const tStrip = window.setTimeout(() => {
+            if (!manualSleepActiveRef.current) {
+              return;
+            }
+            handleSaveAppSettings({
+              ...appSettings,
+              costume: { ...COSTUME_PRESETS.classic },
+            });
+          }, 550);
+          sleepSeqTimersRef.current.push(tStrip);
+        }
       }, 1550);
       sleepSeqTimersRef.current.push(tUndress);
 
@@ -1864,9 +1941,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       sleepSeqTimersRef.current.push(tDeep);
     }
   }, [
-    appSettings.costume,
+    appSettings,
     clearSleepSequenceTimers,
     emitPlayfulReaction,
+    handleSaveAppSettings,
     handleSendEvent,
     isSleepy,
     markUserInteraction,
@@ -1956,9 +2034,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   useEffect(() => {
     if (intentState.emotion !== "sleepy") {
       manualSleepActiveRef.current = false;
-      clearSleepSequenceTimers();
-      setSleepPhase("none");
       setSleepStage("awake");
+      setSleepPhase((prev) => {
+        if (prev === "waking_up") {
+          return prev;
+        }
+        clearSleepSequenceTimers();
+        return "none";
+      });
       return;
     }
     if (manualSleepActiveRef.current) {
@@ -1977,6 +2060,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           "wiggle",
           "先把礼服和帽子脱下来收好，舒舒服服趴下睡一觉喵~ 💤",
         );
+        handleSaveAppSettings({
+          ...appSettings,
+          costume: { ...COSTUME_PRESETS.classic },
+        });
       }
       const tDeep = window.setTimeout(() => {
         if (intentStateRef.current.emotion !== "sleepy") {
@@ -1991,10 +2078,17 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [appSettings.costume, clearSleepSequenceTimers, emitPlayfulReaction, intentState.emotion]);
+  }, [
+    appSettings,
+    clearSleepSequenceTimers,
+    emitPlayfulReaction,
+    handleSaveAppSettings,
+    intentState.emotion,
+  ]);
 
   // 6c. Passive bottom/side screen-edge dock & window-rim perching (with Yes/No DND confirm prompt)
   const [isPerchedOnWindow, setIsPerchedOnWindow] = useState(false);
+  isPerchedOnWindowRef.current = isPerchedOnWindow;
   const [showEdgeDndPrompt, setShowEdgeDndPrompt] = useState(false);
 
   const edgeDndPromptActions: readonly SpeechBubbleAction[] | undefined =
@@ -2655,6 +2749,17 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           onMouseEnter={() => setIsHoveringDock(true)}
           onMouseLeave={() => setIsHoveringDock(false)}
         >
+          {isFishTeaseMode && (
+            <button
+              type="button"
+              className="fish-tease-pill"
+              data-testid="fish-tease-exit-pill"
+              data-pet-interactive="true"
+              onClick={() => stopFishTeaseMode(true)}
+            >
+              逗猫棒中 · 点我结束
+            </button>
+          )}
           <PetCanvas
             emotion={intentState.emotion}
             action={intentState.lastAction}
@@ -2680,6 +2785,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                   ? escapeSprintRef.current.cadenceRadPerSec
                   : 6.0
             }
+            isFishTeaseMode={isFishTeaseMode}
             feedTriggerKey={feedTriggerKey}
             width={canvasWidth}
             height={canvasHeight}
