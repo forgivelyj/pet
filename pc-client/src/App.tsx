@@ -2304,7 +2304,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
       {/* Transparent Floating Pet Stage */}
       <main
-        className="pet-stage"
+        className={`pet-stage${
+          edgePeek?.side === "left"
+            ? " is-edge-peek-left"
+            : edgePeek?.side === "right"
+              ? " is-edge-peek-right"
+              : ""
+        }`}
         data-testid="pet-stage"
         style={
           !tauriBridge.isTauriRuntime() && roamUi.previewOffsetX !== 0

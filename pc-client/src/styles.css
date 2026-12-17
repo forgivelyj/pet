@@ -85,6 +85,18 @@ body,
   pointer-events: none;
 }
 
+.pet-stage.is-edge-peek-right .speech-bubble,
+.pet-stage.is-edge-peek-right .quick-dock {
+  align-self: flex-start;
+  max-width: min(210px, calc(100vw - 96px));
+}
+
+.pet-stage.is-edge-peek-left .speech-bubble,
+.pet-stage.is-edge-peek-left .quick-dock {
+  align-self: flex-end;
+  max-width: min(210px, calc(100vw - 96px));
+}
+
 .pet-canvas-wrapper {
   position: relative;
   display: flex;

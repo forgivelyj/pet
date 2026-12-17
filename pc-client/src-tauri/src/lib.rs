@@ -579,6 +579,7 @@ fn move_to_screen_edge(
         return Ok("right".to_string());
     };
 
+    let scale = window.scale_factor().unwrap_or(1.0);
     let mon_pos = monitor.position();
     let mon_size = monitor.size();
     let win_w = win_size.width as f64;
@@ -599,11 +600,36 @@ fn move_to_screen_edge(
         }
     };
 
+    // Account for the transparent horizontal padding around the centered PetCanvas
+    // so the peeking cat's actual cut-edge & paws press flush against the monitor border.
+    let cat_box = interaction_state.get_cat_visual_box();
+    let sprite_half_logical = cat_box.width.min(cat_box.height) * 0.94 * 0.46;
+    let cat_center_rel = (cat_box.left + cat_box.width * 0.5) * scale;
+    let sprite_left_rel = cat_center_rel - sprite_half_logical * scale;
+    let sprite_right_rel = cat_center_rel + sprite_half_logical * scale;
+
     let ratio = hidden_ratio.clamp(-0.6, 1.25);
-    let target_x = if resolved_side == "left" {
-        (mon_left - win_w * ratio).round() as i32
+    let target_x = if ratio >= 0.9 {
+        // Full off-screen escape hide
+        if resolved_side == "left" {
+            (mon_left - win_w).round() as i32
+        } else {
+            mon_right.round() as i32
+        }
+    } else if ratio < 0.0 {
+        // Hop cleanly back onto the visible desktop
+        if resolved_side == "left" {
+            (mon_left + 16.0 * scale).round() as i32
+        } else {
+            (mon_right - win_w - 16.0 * scale).round() as i32
+        }
     } else {
-        (mon_right - win_w * (1.0 - ratio)).round() as i32
+        // Edge-peek: press the cat's actual silhouette edge flush against the screen border
+        if resolved_side == "left" {
+            (mon_left - sprite_left_rel - 2.0 * scale).round() as i32
+        } else {
+            (mon_right - sprite_right_rel + 2.0 * scale).round() as i32
+        }
     };
 
     let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
@@ -725,10 +751,10 @@ fn try_snap_perch_to_nearby_window(
     let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
     let edge_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
     if (paw_bottom_y - work_bottom).abs() <= edge_snap_px || paw_bottom_y > work_bottom {
-        // Align the cat's clinging front paws (~64% down the sprite) right onto the screen bottom edge
-        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.64).round() as i32;
-        let perch_y = (work_bottom - clinging_paw_y)
-            .clamp(mon_pos.y, mon_pos.y + mon_size.height as i32 - (size.height as i32 / 2));
+        // Align the cat's clinging front paws (~76% down the perch sprite) right onto the bottom edge
+        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.76).round() as i32;
+        let max_y = mon_pos.y + mon_size.height as i32 - (cat_top_px + (32.0 * scale).round() as i32);
+        let perch_y = (work_bottom - clinging_paw_y).clamp(mon_pos.y, max_y.max(mon_pos.y));
         let target = window_perch::PerchTarget {
             window_id: TASKBAR_PERCH_WINDOW_ID,
             window_title: "屏幕底部".to_string(),
@@ -768,11 +794,14 @@ fn try_snap_perch_to_nearby_window(
         None
     };
     if let Some(edge) = side_edge {
-        let win_w = size.width as i32;
+        let sprite_half_logical = cat_box.width.min(cat_box.height) * 0.94 * 0.46;
+        let cat_center_rel = (cat_box.left + cat_box.width * 0.5) * scale;
+        let sprite_left_rel = cat_center_rel - sprite_half_logical * scale;
+        let sprite_right_rel = cat_center_rel + sprite_half_logical * scale;
         let tucked_x = if edge == "left" {
-            mon_left - ((win_w as f64) * 0.04).round() as i32
+            ((mon_left as f64) - sprite_left_rel - 2.0 * scale).round() as i32
         } else {
-            mon_right - win_w + ((win_w as f64) * 0.04).round() as i32
+            ((mon_right as f64) - sprite_right_rel + 2.0 * scale).round() as i32
         };
         let target = window_perch::PerchTarget {
             window_id: TASKBAR_PERCH_WINDOW_ID,

@@ -1635,7 +1635,7 @@ function drawPetFrame(
       // Layer 2: Tail-free body & expression sprite (opacity-preserving cross-fade on emotion change)
       if (options.isBottomEdgePeek) {
         ctx.beginPath();
-        ctx.rect(drawX - 16, drawY - 16, spriteSize + 32, spriteSize * 0.64 + 16);
+        ctx.rect(drawX - 16, drawY - 16, spriteSize + 32, spriteSize * 0.78 + 16);
         ctx.clip();
       }
       const blend = clamp(options.spriteBlendAlpha, 0, 1);
