@@ -35,6 +35,11 @@ export interface ScreenEdgeDockedPayload {
   edge: "bottom" | "left" | "right";
 }
 
+/** Payload emitted when a native OS drag gesture ends. */
+export interface WindowDragEndedPayload {
+  docked?: boolean;
+}
+
 /** P1 payload emitted by src-tauri/src/env_monitor.rs on `pet://dnd_changed`. */
 export interface DndChangedPlatformPayload {
   enabled: boolean;
@@ -529,10 +534,11 @@ export async function setWindowFocusable(focusable: boolean): Promise<void> {
   }
 }
 
-/** Positions the frameless pet window at the left/right screen edge for escape & peek animations. */
+/** Positions the frameless pet window at the left/right screen edge with smooth glide or sprint animation. */
 export async function moveToScreenEdge(
   side: "left" | "right" | "nearest",
   hiddenRatio: number,
+  durationMs?: number,
 ): Promise<"left" | "right"> {
   if (!isTauriRuntime()) {
     return side === "left" ? "left" : "right";
@@ -542,6 +548,7 @@ export async function moveToScreenEdge(
     const res = await invoke<string>("move_to_screen_edge", {
       side,
       hiddenRatio,
+      ...(typeof durationMs === "number" ? { durationMs } : {}),
     });
     return res === "left" ? "left" : "right";
   } catch {

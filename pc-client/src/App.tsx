@@ -36,6 +36,7 @@ import {
   type PlatformClickThroughLockPayload,
   type RoamEdgeHitPlatformPayload,
   type ScreenEdgeDockedPayload,
+  type WindowDragEndedPayload,
   type WindowPerchChangedPayload,
   type UnlistenFn,
 } from "./platform/tauriBridge";
@@ -1001,6 +1002,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const edgePeekRef = useRef<PetEdgePeekState | null>(null);
   edgePeekRef.current = edgePeek;
   const edgePeekTimersRef = useRef<number[]>([]);
+  const escapeSprintRef = useRef<{
+    active: boolean;
+    facing: -1 | 1;
+    phaseRad: number;
+  }>({ active: false, facing: 1, phaseRad: 0 });
   const lastWalkedAtMsRef = useRef<number>(0);
   const [feedTriggerKey, setFeedTriggerKey] = useState(0);
 
@@ -1009,6 +1015,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       window.clearTimeout(id);
     }
     edgePeekTimersRef.current = [];
+    escapeSprintRef.current.active = false;
   }, []);
 
   useEffect(() => {
@@ -1049,7 +1056,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         if (current.side === "bottom") {
           void tauriBridge.detachWindowPerch();
         } else {
-          void tauriBridge.moveToScreenEdge(current.side, -0.35);
+          void tauriBridge.moveToScreenEdge(current.side, -0.35, 240);
         }
       }
       emitPlayfulReaction(
@@ -1066,21 +1073,42 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const triggerFlailEscapeAndPeek = useCallback(
     (preferredSide: "left" | "right" | "nearest" = "nearest") => {
       clearEdgePeekTimers();
-      emitPlayfulReaction("surprised", "wiggle", "哼！本喵溜啦！！");
-      void tauriBridge.moveToScreenEdge(preferredSide, 1.06).then((resolvedSide) => {
-        const t1 = window.setTimeout(() => {
-          void tauriBridge.moveToScreenEdge(resolvedSide, 0.04);
-          setEdgePeek({ side: resolvedSide, pose: "timid" });
-          emitPlayfulReaction("shy", "none", "悄悄瞄一眼…安全了吗喵？");
-          const t2 = window.setTimeout(() => {
-            if (edgePeekRef.current) {
-              returnFromEdgePeek(false);
-            }
-          }, 6500);
-          edgePeekTimersRef.current.push(t2);
-        }, 1200);
-        edgePeekTimersRef.current.push(t1);
-      });
+      const sprintMs = 620;
+      emitPlayfulReaction("surprised", "wiggle", "哼！本喵迈开小短腿溜啦！！");
+      void tauriBridge
+        .moveToScreenEdge(preferredSide, 1.06, sprintMs)
+        .then((resolvedSide) => {
+          const sprintFacing: -1 | 1 = resolvedSide === "left" ? -1 : 1;
+          escapeSprintRef.current = {
+            active: true,
+            facing: sprintFacing,
+            phaseRad: 0,
+          };
+          setRoamUi((prev) => ({
+            ...prev,
+            isWalking: true,
+            facing: sprintFacing,
+          }));
+
+          const tSprintEnd = window.setTimeout(() => {
+            escapeSprintRef.current.active = false;
+            setRoamUi((prev) => ({ ...prev, isWalking: false, walkPhaseRad: 0 }));
+          }, sprintMs);
+          edgePeekTimersRef.current.push(tSprintEnd);
+
+          const t1 = window.setTimeout(() => {
+            void tauriBridge.moveToScreenEdge(resolvedSide, 0.04, 260);
+            setEdgePeek({ side: resolvedSide, pose: "timid" });
+            emitPlayfulReaction("listening", "none", "悄悄探头瞄一眼…安全了吗喵？");
+            const t2 = window.setTimeout(() => {
+              if (edgePeekRef.current) {
+                returnFromEdgePeek(false);
+              }
+            }, 6500);
+            edgePeekTimersRef.current.push(t2);
+          }, sprintMs + 820);
+          edgePeekTimersRef.current.push(t1);
+        });
     },
     [clearEdgePeekTimers, emitPlayfulReaction, returnFromEdgePeek],
   );
@@ -1144,11 +1172,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         emitPlayfulReaction("listening", "wiggle", neckLine);
       } else if (zone === "paws") {
         emitPlayfulReaction(
-          "shy",
+          isDoubleTap ? "surprised" : "shy",
           "wiggle",
           isDoubleTap
             ? "啪叽甩开！爪爪刚舔干净不许一直摸喵~"
-            : "甩开爪爪！小肉垫很珍贵的，轻点牵嘛喵~",
+            : "哎呀，轻点牵小肉垫嘛，会害羞的喵~",
         );
       } else if (zone === "hind_paws") {
         emitPlayfulReaction(
@@ -1168,12 +1196,12 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           emitPlayfulReaction(
             "surprised",
             "bounce",
-            "哼！肚皮禁区被连戳三次，本喵逃走啦！",
+            "哼！肚皮禁区被连戳三次，本喵快跑逃走啦！",
           );
         } else {
           bellyPokeRef.current = { count: nextCount, lastMs: now };
           emitPlayfulReaction(
-            nextCount === 2 ? "shy" : "surprised",
+            "surprised",
             "bounce",
             nextCount === 2
               ? "呜…再戳肚皮本喵真的要生气跑掉啦喵！"
@@ -1716,7 +1744,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       ? [
           {
             id: "dnd-yes",
-            label: "是",
+            label: "开启免打扰",
             primary: true,
             onClick: () => {
               setShowEdgeDndPrompt(false);
@@ -1727,19 +1755,19 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               emitPlayfulReaction(
                 "listening",
                 "none",
-                "好哒，本喵开启免打扰安静陪着你，有事随时叫我喵~",
+                "好哒，已开启免打扰模式，本喵静音乖乖陪着你喵~",
               );
             },
           },
           {
             id: "dnd-no",
-            label: "否",
+            label: "保持互动",
             onClick: () => {
               setShowEdgeDndPrompt(false);
               emitPlayfulReaction(
                 "happy",
                 "none",
-                "收到！那我就在边上好奇陪你聊天喵~",
+                "收到！不开启免打扰，那我继续在边上陪你聊天喵~",
               );
             },
           },
@@ -1799,8 +1827,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               "listening",
               "none",
               payload.edge === "bottom"
-                ? "我两只爪爪扒在屏幕底边好奇看你~ 要开启免打扰吗喵？"
-                : "我躲到屏边探头看你啦~ 要开启免打扰吗喵？",
+                ? "本喵扒在屏幕底边啦~ 要开启【免打扰模式】（静音不乱走）吗？"
+                : "本喵躲到屏边探头啦~ 要开启【免打扰模式】（静音不乱走）吗？",
             );
           } else {
             emitPlayfulReaction(
@@ -1925,6 +1953,19 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       const dtSec = Math.min(0.1, Math.max(0.01, (now - lastMs) / 1000));
       lastMs = now;
 
+      if (escapeSprintRef.current.active) {
+        escapeSprintRef.current.phaseRad += dtSec * 13.5;
+        const sprintFacing = escapeSprintRef.current.facing;
+        const sprintPhase = escapeSprintRef.current.phaseRad;
+        setRoamUi((prev) => ({
+          ...prev,
+          isWalking: true,
+          facing: sprintFacing,
+          walkPhaseRad: sprintPhase,
+        }));
+        return;
+      }
+
       const { state: next, deltaX } = stepRoamState(
         roamStateRef.current,
         dtSec,
@@ -2032,11 +2073,18 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           }
         },
       );
-      const u2 = await tauriBridge.listenPlatformEvent<void>(
+      const u2 = await tauriBridge.listenPlatformEvent<WindowDragEndedPayload | void>(
         PET_PLATFORM_EVENTS.WINDOW_DRAG_ENDED,
-        () => {
+        (payload) => {
           if (!disposed) {
             setIsDraggingPet(false);
+            const wasDocked = Boolean(
+              (payload && typeof payload === "object" && payload.docked) ||
+                edgePeekRef.current !== null,
+            );
+            if (wasDocked) {
+              return;
+            }
             const current = intentStateRef.current;
             if (current.emotion === "dizzy") {
               return;
@@ -2044,7 +2092,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             if (dragPoseRef.current === "flail") {
               triggerFlailEscapeAndPeek("nearest");
             } else if (dragPoseRef.current === "pout") {
-              emitPlayfulReaction("shy", "none", "哼，下次不许随便拎本喵啦！");
+              emitPlayfulReaction(
+                "shy",
+                "none",
+                "唔…刚才被你抱住有点害羞，下次记得轻一点喵~",
+              );
             } else {
               emitPlayfulReaction("happy", "bounce", "安全着陆喵~ 🐾");
             }
@@ -2326,7 +2378,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           sourceLayer={intentState.bubbleSourceLayer}
           aborted={intentState.lastTurnAborted}
           messageKey={bubbleMessageKey}
-          autoFadeMs={showEdgeDndPrompt ? 9500 : undefined}
+          autoFadeMs={showEdgeDndPrompt ? 14000 : undefined}
           promptActions={edgeDndPromptActions}
           onDismiss={() => setShowEdgeDndPrompt(false)}
           onHoverChange={setIsHoveringBubble}

@@ -249,14 +249,6 @@ const imageCache = new Map<string, CachedImageEntry>();
 const bodyNoTailCache = new Map<string, HTMLCanvasElement>();
 let lastActiveOutfit: NativeOutfitId = "classic";
 
-function releaseImage(img: HTMLImageElement): void {
-  try {
-    img.src = "";
-  } catch {
-    // Ignore read-only environments (e.g. SSR/jsdom)
-  }
-}
-
 function ensureLazyImg(
   url: string,
   bucket: CacheBucket = "shared",
@@ -282,8 +274,9 @@ function isSpriteReady(
 }
 
 /**
- * Releases decoded HTMLImageElements and offscreen tail-masked canvases from
- * previously worn outfits so WebView2/Skia reclaims GPU & RAM texture memory.
+ * Drops references to decoded HTMLImageElements and offscreen tail-masked canvases
+ * from previously worn outfits so the browser GC reclaims texture memory safely
+ * without invalidating any canvas currently mid-crossfade in PetCanvas.
  */
 export function evictInactiveOutfits(activeOutfit: NativeOutfitId): void {
   if (activeOutfit === lastActiveOutfit) {
@@ -293,15 +286,12 @@ export function evictInactiveOutfits(activeOutfit: NativeOutfitId): void {
 
   for (const [url, entry] of imageCache.entries()) {
     if (entry.bucket !== "shared" && entry.bucket !== activeOutfit) {
-      releaseImage(entry.img);
       imageCache.delete(url);
     }
   }
 
-  for (const [key, canvas] of bodyNoTailCache.entries()) {
+  for (const key of bodyNoTailCache.keys()) {
     if (!key.startsWith(`${activeOutfit}:`)) {
-      canvas.width = 0;
-      canvas.height = 0;
       bodyNoTailCache.delete(key);
     }
   }

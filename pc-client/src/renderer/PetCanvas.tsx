@@ -1633,14 +1633,19 @@ function drawPetFrame(
       }
 
       // Layer 2: Tail-free body & expression sprite (opacity-preserving cross-fade on emotion change)
-      if (options.isBottomEdgePeek) {
-        ctx.beginPath();
-        ctx.rect(drawX - 16, drawY - 16, spriteSize + 32, spriteSize * 0.78 + 16);
-        ctx.clip();
-      }
+      const isDrawable = (src: CanvasImageSource | null | undefined): src is CanvasImageSource => {
+        if (!src) return false;
+        if (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) {
+          return src.width > 0 && src.height > 0;
+        }
+        if (typeof HTMLImageElement !== "undefined" && src instanceof HTMLImageElement) {
+          return src.complete && src.naturalWidth > 0 && src.naturalHeight > 0;
+        }
+        return true;
+      };
       const blend = clamp(options.spriteBlendAlpha, 0, 1);
       if (
-        options.prevSprite &&
+        isDrawable(options.prevSprite) &&
         options.prevSprite !== sprite &&
         blend < 0.995
       ) {
@@ -1649,9 +1654,11 @@ function drawPetFrame(
         ctx.drawImage(options.prevSprite, drawX, drawY, spriteSize, spriteSize);
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
-        ctx.globalAlpha = nextAlpha;
-        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
-      } else {
+        if (isDrawable(sprite)) {
+          ctx.globalAlpha = nextAlpha;
+          ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        }
+      } else if (isDrawable(sprite)) {
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
       }
     }
@@ -2715,10 +2722,10 @@ export function PetCanvas({
         const isBlinkOrWalkSwap =
           usingWalkVisual ||
           usingDragSprite ||
-          usingPeekSprite ||
           (activeEmotion === "idle" &&
             effectiveEmotion === "idle" &&
-            !usingPerchSprite);
+            !usingPerchSprite &&
+            !usingPeekSprite);
         if (isBlinkOrWalkSwap || !activeSprite) {
           prevSprite = null;
           activeSprite = nextSprite;
@@ -2733,9 +2740,9 @@ export function PetCanvas({
         activeEmotion = effectiveEmotion;
       }
 
-      // Advance emotion-to-emotion cross-fade progress (110ms smooth fade)
+      // Advance sprite cross-fade progress (150ms smooth fade for expressions & edge-peek poses)
       if (blendProgress < 1) {
-        blendProgress = clamp(blendProgress + dtSec / 0.11, 0, 1);
+        blendProgress = clamp(blendProgress + dtSec / 0.15, 0, 1);
         if (blendProgress >= 1) {
           prevSprite = null;
         }
@@ -2786,7 +2793,7 @@ export function PetCanvas({
         pawShakeSec: pawShakeRef.current,
         hindJumpSec: hindJumpRef.current,
         isBottomEdgePeek,
-        sprite: nextSprite,
+        sprite: nextSprite ?? activeSprite,
         prevSprite,
         tailSprite:
           usingPeekSprite ||

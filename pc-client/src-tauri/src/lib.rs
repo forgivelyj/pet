@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ const EDGE_SNAP_THRESHOLD_PX: i32 = 36;
 const EDGE_SNAP_MARGIN_PX: i32 = 8;
 const HIT_RECT_PADDING_PX: f64 = 6.0;
 const WINDOW_PERCH_SNAP_DIST_LOGICAL: f64 = 90.0;
-const TASKBAR_PERCH_SNAP_DIST_LOGICAL: f64 = 52.0;
+const TASKBAR_PERCH_SNAP_DIST_LOGICAL: f64 = 76.0;
 const TASKBAR_PERCH_WINDOW_ID: u64 = 0;
 
 /// Event emitted to the frontend whenever click-through lock is toggled from the system tray.
@@ -103,6 +103,7 @@ pub struct OverlayInteractionState {
     rects: Mutex<Vec<HitRect>>,
     drag_active: AtomicBool,
     roam_vx: Mutex<f64>,
+    glide_generation: AtomicU64,
 }
 
 impl Default for OverlayInteractionState {
@@ -111,6 +112,7 @@ impl Default for OverlayInteractionState {
             rects: Mutex::new(Vec::new()),
             drag_active: AtomicBool::new(false),
             roam_vx: Mutex::new(0.0),
+            glide_generation: AtomicU64::new(0),
         }
     }
 }
@@ -139,11 +141,26 @@ impl OverlayInteractionState {
         self.drag_active.store(active, Ordering::SeqCst);
         if active {
             self.set_roam_vx(0.0);
+            self.cancel_glide();
         }
     }
 
     pub fn is_drag_active(&self) -> bool {
         self.drag_active.load(Ordering::SeqCst)
+    }
+
+    pub fn next_glide_gen(&self) -> u64 {
+        self.glide_generation
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1)
+    }
+
+    pub fn cancel_glide(&self) {
+        self.glide_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn current_glide_gen(&self) -> u64 {
+        self.glide_generation.load(Ordering::SeqCst)
     }
 
     pub fn set_roam_vx(&self, vx: f64) {
@@ -557,6 +574,61 @@ fn set_roam_velocity(
 /// Positions the frameless pet window relative to the left or right monitor border
 /// for off-screen escape (`hidden_ratio >= 1.0`), edge peeking (`hidden_ratio ~ 0.08`),
 /// or hopping back onto the desktop (`hidden_ratio == -0.35`).
+/// Smoothly glides the main pet window to `(target_x, target_y)` over `duration_ms`
+/// without teleporting. Any newer glide or active user drag cancels this animation cleanly.
+fn glide_window_to(
+    app: AppHandle,
+    target_x: i32,
+    target_y: i32,
+    duration_ms: u64,
+    sprint_curve: bool,
+) {
+    let interaction = app.state::<OverlayInteractionState>();
+    let gen = interaction.next_glide_gen();
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let Ok(start_pos) = window.outer_position() else {
+        return;
+    };
+    let dx = target_x - start_pos.x;
+    let dy = target_y - start_pos.y;
+    if duration_ms < 24 || (dx.abs() <= 2 && dy.abs() <= 2) {
+        let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let total_sec = (duration_ms as f64 / 1000.0).max(0.024);
+        loop {
+            std::thread::sleep(Duration::from_millis(12));
+            let state = app.state::<OverlayInteractionState>();
+            if state.current_glide_gen() != gen || state.is_drag_active() {
+                return;
+            }
+            let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                return;
+            };
+            let t = (start.elapsed().as_secs_f64() / total_sec).clamp(0.0, 1.0);
+            let eased = if sprint_curve {
+                // Immediate brisk takeoff accelerating into a sprint off-screen
+                t * (0.45 + 0.55 * t)
+            } else {
+                // Smooth easeOutCubic for docking, peeking, and returning
+                1.0 - (1.0 - t).powi(3)
+            };
+            let nx = start_pos.x + ((dx as f64) * eased).round() as i32;
+            let ny = start_pos.y + ((dy as f64) * eased).round() as i32;
+            let _ = win.set_position(PhysicalPosition::new(nx, ny));
+            if t >= 1.0 {
+                let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+                return;
+            }
+        }
+    });
+}
+
 /// Returns the resolved side (`"left"` or `"right"`).
 #[tauri::command]
 fn move_to_screen_edge(
@@ -564,6 +636,7 @@ fn move_to_screen_edge(
     interaction_state: State<'_, OverlayInteractionState>,
     side: String,
     hidden_ratio: f64,
+    duration_ms: Option<u64>,
 ) -> Result<String, String> {
     interaction_state.set_roam_vx(0.0);
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
@@ -609,7 +682,8 @@ fn move_to_screen_edge(
     let sprite_right_rel = cat_center_rel + sprite_half_logical * scale;
 
     let ratio = hidden_ratio.clamp(-0.6, 1.25);
-    let target_x = if ratio >= 0.9 {
+    let is_escape_hide = ratio >= 0.9;
+    let target_x = if is_escape_hide {
         // Full off-screen escape hide
         if resolved_side == "left" {
             (mon_left - win_w).round() as i32
@@ -632,9 +706,8 @@ fn move_to_screen_edge(
         }
     };
 
-    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-        target_x, pos.y,
-    )));
+    let glide_ms = duration_ms.unwrap_or(if is_escape_hide { 620 } else { 230 });
+    glide_window_to(app, target_x, pos.y, glide_ms, is_escape_hide);
     Ok(resolved_side.to_string())
 }
 
@@ -751,8 +824,8 @@ fn try_snap_perch_to_nearby_window(
     let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
     let edge_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
     if (paw_bottom_y - work_bottom).abs() <= edge_snap_px || paw_bottom_y > work_bottom {
-        // Align the cat's clinging front paws (~76% down the perch sprite) right onto the bottom edge
-        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.76).round() as i32;
+        // Align the cat's clinging front paws (~88% down the perch sprite) right onto the bottom edge
+        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.88).round() as i32;
         let max_y = mon_pos.y + mon_size.height as i32 - (cat_top_px + (32.0 * scale).round() as i32);
         let perch_y = (work_bottom - clinging_paw_y).clamp(mon_pos.y, max_y.max(mon_pos.y));
         let target = window_perch::PerchTarget {
@@ -763,7 +836,7 @@ fn try_snap_perch_to_nearby_window(
             offset_x: 0,
         };
         interaction.set_roam_vx(0.0);
-        let _ = window.set_position(PhysicalPosition::new(target.perch_x, target.perch_y));
+        glide_window_to(app.clone(), target.perch_x, target.perch_y, 210, false);
         let payload = window_perch::WindowPerchChangedPayload {
             perched: true,
             window_title: Some(target.window_title.clone()),
@@ -815,7 +888,7 @@ fn try_snap_perch_to_nearby_window(
             offset_x: 0,
         };
         interaction.set_roam_vx(0.0);
-        let _ = window.set_position(PhysicalPosition::new(target.perch_x, target.perch_y));
+        glide_window_to(app.clone(), target.perch_x, target.perch_y, 210, false);
         perch_state.set_active(Some(target));
         let _ = app.emit(
             EVENT_SCREEN_EDGE_DOCKED,
@@ -845,7 +918,7 @@ fn try_snap_perch_to_nearby_window(
     )?;
 
     interaction.set_roam_vx(0.0);
-    let _ = window.set_position(PhysicalPosition::new(target.perch_x, target.perch_y));
+    glide_window_to(app.clone(), target.perch_x, target.perch_y, 210, false);
     let payload = window_perch::WindowPerchChangedPayload {
         perched: true,
         window_title: Some(target.window_title.clone()),
@@ -875,13 +948,26 @@ fn set_window_perch_enabled(
     Ok(())
 }
 
-/// Detach the pet from any currently perched application window.
+/// Detach the pet from any currently perched application window or bottom-edge dock.
 #[tauri::command]
 fn detach_window_perch(
     app: AppHandle,
     perch_state: State<'_, WindowPerchState>,
 ) -> Result<(), String> {
+    let was_bottom_dock = perch_state
+        .get_active()
+        .map(|t| t.window_id == TASKBAR_PERCH_WINDOW_ID && t.window_title == "屏幕底部")
+        .unwrap_or(false);
     if perch_state.clear_active() {
+        if was_bottom_dock {
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                if let Ok(pos) = window.outer_position() {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let lift_px = (72.0 * scale).round() as i32;
+                    glide_window_to(app.clone(), pos.x, (pos.y - lift_px).max(0), 220, false);
+                }
+            }
+        }
         let _ = app.emit(
             EVENT_WINDOW_PERCH_CHANGED,
             window_perch::WindowPerchChangedPayload {
@@ -1165,17 +1251,20 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
                                 last_move_time = None;
                                 shake.reset();
                                 let perch_state = app.state::<WindowPerchState>();
-                                if try_snap_perch_to_nearby_window(
+                                let docked = try_snap_perch_to_nearby_window(
                                     &app,
                                     &window,
                                     &perch_state,
                                     &interaction,
                                 )
-                                .is_none()
-                                {
+                                .is_some();
+                                if !docked {
                                     snap_webview_window_to_edge(&window);
                                 }
-                                let _ = app.emit(EVENT_WINDOW_DRAG_ENDED, ());
+                                let _ = app.emit(
+                                    EVENT_WINDOW_DRAG_ENDED,
+                                    serde_json::json!({ "docked": docked }),
+                                );
                             }
                         }
                     } else if last_move_time.is_none() {
@@ -1185,7 +1274,10 @@ fn spawn_overlay_interaction_poller(app: AppHandle) {
                             interaction.set_drag_active(false);
                             last_move_time = None;
                             shake.reset();
-                            let _ = app.emit(EVENT_WINDOW_DRAG_ENDED, ());
+                            let _ = app.emit(
+                                EVENT_WINDOW_DRAG_ENDED,
+                                serde_json::json!({ "docked": false }),
+                            );
                         }
                     }
                 }
