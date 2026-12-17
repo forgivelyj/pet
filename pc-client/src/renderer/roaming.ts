@@ -20,14 +20,14 @@ export interface RoamState {
   walkPhaseRad: number;
 }
 
-export const DEFAULT_ROAM_SPEED_PX_SEC = 56;
-const MIN_REST_SEC = 12;
-const MAX_REST_SEC = 24;
+export const DEFAULT_ROAM_SPEED_PX_SEC = 58;
+const MIN_REST_SEC = 30;
+const MAX_REST_SEC = 55;
 const MIN_WALK_SEC = 3.2;
 const MAX_WALK_SEC = 6.8;
-const POST_INTERACTION_COOLDOWN_SEC = 6.5;
+const POST_INTERACTION_COOLDOWN_SEC = 14;
 
-export function createInitialRoamState(initialRestSec = 10): RoamState {
+export function createInitialRoamState(initialRestSec = 20): RoamState {
   return {
     mode: "resting",
     facing: 1,
@@ -85,7 +85,7 @@ export function stepRoamState(
   // Walking mode
   const remainingSec = prev.remainingSec - safeDt;
   const deltaX = prev.facing * prev.speedPxPerSec * safeDt;
-  const walkPhaseRad = prev.walkPhaseRad + safeDt * 11.2;
+  const walkPhaseRad = prev.walkPhaseRad + safeDt * 7.4;
 
   if (remainingSec <= 0) {
     const restSec = MIN_REST_SEC + rng() * (MAX_REST_SEC - MIN_REST_SEC);

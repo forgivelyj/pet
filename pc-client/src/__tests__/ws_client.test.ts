@@ -2015,10 +2015,9 @@ describe("QuickActionDock — floating daily desktop controls", () => {
     onStartVoiceCapture: () => {},
     onStopVoiceCapture: () => {},
     onAbort: () => {},
-    dndMode: false,
-    onToggleDnd: () => {},
     isSleepy: false,
     onToggleSleep: () => {},
+    onFeedFish: () => {},
     onOpenPanel: () => {},
   };
 
@@ -2027,9 +2026,11 @@ describe("QuickActionDock — floating daily desktop controls", () => {
     expect(htmlIdle).toContain('data-testid="quick-action-dock"');
     expect(htmlIdle).toContain('data-testid="quick-chat-toggle"');
     expect(htmlIdle).toContain('data-testid="quick-ptt-btn"');
-    expect(htmlIdle).toContain('data-testid="quick-dnd-btn"');
+    expect(htmlIdle).toContain('data-testid="quick-feed-btn"');
     expect(htmlIdle).toContain('data-testid="quick-sleep-btn"');
     expect(htmlIdle).toContain('data-testid="quick-panel-btn"');
+    expect(htmlIdle).toContain("<svg");
+    expect(htmlIdle).not.toContain('data-testid="quick-dnd-btn"');
     expect(htmlIdle).not.toContain('data-testid="quick-chat-bar"');
     expect(htmlIdle).not.toContain('data-testid="quick-abort-btn"');
 
@@ -2046,7 +2047,7 @@ describe("QuickActionDock — floating daily desktop controls", () => {
     expect(htmlBusyChat).toContain('data-testid="quick-chat-input"');
     expect(htmlBusyChat).toContain('data-testid="quick-abort-btn"');
     expect(htmlBusyChat).not.toContain('data-testid="quick-ptt-btn"');
-    expect(htmlBusyChat).toContain("☀️");
+    expect(htmlBusyChat).toContain('aria-label="唤醒桌宠"');
   });
 });
 

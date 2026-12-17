@@ -372,12 +372,12 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     blushStripeAlpha: 0.0,
     mouthStyle: "sleep_soft",
     mouthAlpha: 0.55,
-    breathSpeedRad: 1.15,
-    breathAmpY: 0.03,
-    breathAmpScale: 0.025,
-    restingOffsetY: 0.055,
-    restingScaleX: 1.05,
-    restingScaleY: 0.93,
+    breathSpeedRad: 1.05,
+    breathAmpY: 0.014,
+    breathAmpScale: 0.016,
+    restingOffsetY: 0.03,
+    restingScaleX: 1.01,
+    restingScaleY: 0.99,
     allowAutoBlink: true,
     allowIdleGaze: false,
     eyeRgb: [147, 197, 253], // soft calm sleepy blue
@@ -911,11 +911,14 @@ export function computeRenderFrame(state: PetAnimationState): PetRenderFrame {
       ? Math.sin(state.timeSec * 2.3) * 0.045 * state.curShyAlpha
       : 0;
 
-  // Breathing bob
+  // Natural chest-expansion breathing: inhale gently lifts & expands torso
+  // slightly in both axes (never squishing Y flat while widening X).
   const breathWave = Math.sin(state.breathPhase);
-  const breathOffsetY = breathWave * preset.breathAmpY;
-  const breathScaleX = 1 + breathWave * preset.breathAmpScale;
-  const breathScaleY = 1 - breathWave * preset.breathAmpScale;
+  const breathInhale = 0.5 + 0.5 * breathWave; // smooth [0, 1] chest rise
+  const breathAmp = preset.breathAmpScale * 0.65;
+  const breathOffsetY = -breathInhale * preset.breathAmpY * 0.55;
+  const breathScaleX = 1 + breathInhale * breathAmp * 0.45;
+  const breathScaleY = 1 + breathInhale * breathAmp;
 
   const body: BodyPose = {
     offsetX: actionTx.offsetX + dizzySwayX,

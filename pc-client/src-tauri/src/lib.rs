@@ -550,6 +550,64 @@ fn set_roam_velocity(
     Ok(())
 }
 
+/// Positions the frameless pet window relative to the left or right monitor border
+/// for off-screen escape (`hidden_ratio >= 1.0`), edge peeking (`hidden_ratio ~ 0.08`),
+/// or hopping back onto the desktop (`hidden_ratio == -0.35`).
+/// Returns the resolved side (`"left"` or `"right"`).
+#[tauri::command]
+fn move_to_screen_edge(
+    app: AppHandle,
+    interaction_state: State<'_, OverlayInteractionState>,
+    side: String,
+    hidden_ratio: f64,
+) -> Result<String, String> {
+    interaction_state.set_roam_vx(0.0);
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return Ok("right".to_string());
+    };
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return Ok("right".to_string());
+    };
+    let Ok(pos) = window.outer_position() else {
+        return Ok("right".to_string());
+    };
+    let Ok(win_size) = window.outer_size() else {
+        return Ok("right".to_string());
+    };
+
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+    let win_w = win_size.width as f64;
+    let mon_left = mon_pos.x as f64;
+    let mon_right = (mon_pos.x + mon_size.width as i32) as f64;
+    let center_x = pos.x as f64 + win_w * 0.5;
+    let mon_mid = (mon_left + mon_right) * 0.5;
+
+    let resolved_side = match side.as_str() {
+        "left" => "left",
+        "right" => "right",
+        _ => {
+            if center_x < mon_mid {
+                "left"
+            } else {
+                "right"
+            }
+        }
+    };
+
+    let ratio = hidden_ratio.clamp(-0.6, 1.25);
+    let target_x = if resolved_side == "left" {
+        (mon_left - win_w * ratio).round() as i32
+    } else {
+        (mon_right - win_w * (1.0 - ratio)).round() as i32
+    };
+
+    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+        target_x, pos.y,
+    )));
+    Ok(resolved_side.to_string())
+}
+
 /// Spawns a smooth 60Hz native window-roaming thread (sleeps when velocity is 0).
 fn spawn_smooth_roam_mover(app: AppHandle) {
     std::thread::spawn(move || {
@@ -1266,6 +1324,7 @@ pub fn run() {
             snap_window_to_edge,
             move_window_by,
             set_roam_velocity,
+            move_to_screen_edge,
             set_window_perch_enabled,
             detach_window_perch,
             try_perch_on_nearby_window,

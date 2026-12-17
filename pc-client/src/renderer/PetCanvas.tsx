@@ -34,17 +34,29 @@ import {
 } from "./animations";
 import {
   TAIL_PIVOT_NORM,
+  WALK_TAIL_PIVOT_NORM,
+  getCostumeLayerSprite,
   getCowCatDeepSleepSprite,
+  getCowCatDragSprite,
+  getCowCatPeekSprite,
   getCowCatPerchSprite,
   getCowCatSprite,
   getCowCatTailSprite,
+  getCowCatWalkRigSprites,
   getCowCatWalkSprite,
   preloadCowCatSprites,
   type DeepSleepPose,
+  type DragPose,
+  type NativeOutfitId,
+  type PeekPose,
 } from "./petSprites";
+import {
+  resolveCostumePreset,
+  type PetCostumeSettings,
+} from "../ws/localBrain";
 
-export const DEFAULT_PET_CANVAS_WIDTH = 220;
-export const DEFAULT_PET_CANVAS_HEIGHT = 200;
+export const DEFAULT_PET_CANVAS_WIDTH = 192;
+export const DEFAULT_PET_CANVAS_HEIGHT = 176;
 /** Deterministic default pet_head intensity (protocol.md §3.4 & §6.2 -> happy). */
 export const DEFAULT_PET_HEAD_INTENSITY = 0.7;
 
@@ -53,6 +65,11 @@ const MAX_DPR = 3;
 const PAT_RIPPLE_DURATION_SEC = 0.48;
 
 export type PetBodyZone = "head" | "belly" | "bell" | "tail";
+
+export interface PetEdgePeekState {
+  side: "left" | "right";
+  pose: PeekPose;
+}
 
 export interface PetCanvasProps {
   /** Authoritative pet emotion from `pet-core` (`intent` / `state_sync`). */
@@ -69,6 +86,12 @@ export interface PetCanvasProps {
   isStreaming?: boolean;
   /** True while the user is actively dragging/lifting the pet window. */
   isDragging?: boolean;
+  /** Context-aware pose shown while dragging (`scruff`, `flail`, or `pout`). */
+  dragPose?: DragPose;
+  /** Active screen/window side-edge peek state (`left`/`right` + `normal`/`timid`). */
+  edgePeek?: PetEdgePeekState | null;
+  /** Active 2D layered costume accessories (NOVA 沉浸剧场). */
+  costume?: PetCostumeSettings;
   /** True while the pet is autonomously strolling across the desktop (Phase 2). */
   isWalking?: boolean;
   /** True while the pet is cozily perched on top of an application window (Phase 4). */
@@ -908,6 +931,363 @@ export function computeTailWagAngleRad(
   return Math.sin(timeSec * 1.7) * 0.17;
 }
 
+export interface QuadrupedLegPose {
+  /** Hip/shoulder swing angle in radians (positive = swinging forward). */
+  angleRad: number;
+  /** Vertical paw lift ratio in [0, 0.04] during forward swing (0 = planted on ground). */
+  liftNorm: number;
+  /** Soft ankle/paw curl in radians while lifted in mid-air. */
+  pawCurlRad: number;
+}
+
+export interface QuadrupedWalkRigPose {
+  nearFront: QuadrupedLegPose;
+  farFront: QuadrupedLegPose;
+  nearHind: QuadrupedLegPose;
+  farHind: QuadrupedLegPose;
+  tailAngleRad: number;
+  bodyBobPx: number;
+  bodyPitchRad: number;
+}
+
+function solveLegPose(theta: number): QuadrupedLegPose {
+  // Swing forward while cos(theta) > 0 (airborne), sweep backward while cos(theta) <= 0 (planted)
+  const airSwing = Math.max(0, Math.cos(theta));
+  return {
+    angleRad: -Math.sin(theta) * 0.42,
+    liftNorm: airSwing * 0.032,
+    pawCurlRad: airSwing * 0.24,
+  };
+}
+
+/**
+ * Pure 4-beat feline lateral-sequence quadruped walk kinematics.
+ * All 4 legs share the exact same stride frequency (`phaseRad`), with exact 180°
+ * left/right alternation and a natural ~67.5% feline phase lag between front and hind pairs.
+ */
+export function computeQuadrupedWalkRig(phaseRad: number): QuadrupedWalkRigPose {
+  return {
+    nearFront: solveLegPose(phaseRad),
+    farFront: solveLegPose(phaseRad + Math.PI),
+    nearHind: solveLegPose(phaseRad + Math.PI * 1.35),
+    farHind: solveLegPose(phaseRad + Math.PI * 0.35),
+    tailAngleRad: Math.sin(phaseRad) * 0.14,
+    bodyBobPx: -Math.abs(Math.sin(phaseRad)) * 2.0,
+    bodyPitchRad: Math.sin(phaseRad) * 0.018,
+  };
+}
+
+function drawQuadrupedCatLeg(
+  ctx: CanvasRenderingContext2D,
+  hipX: number,
+  hipY: number,
+  legLen: number,
+  legWidth: number,
+  pose: QuadrupedLegPose,
+  isFar: boolean,
+  spriteSize: number,
+  showLaceCuff = false,
+): void {
+  const furColor = isFar ? "#3a3634" : "#4c4845";
+  const sockColor = isFar ? "#e5dcd9" : "#fcfaf8";
+  const outlineColor = "#3d2e2b";
+  const lineW = Math.max(1.3, spriteSize * 0.012);
+
+  ctx.save();
+  ctx.translate(hipX, hipY - pose.liftNorm * spriteSize);
+  ctx.rotate(pose.angleRad);
+
+  const halfW = legWidth * 0.5;
+  const sockStartY = legLen * 0.54;
+  const pawY = legLen;
+  const pawForward = legWidth * 0.48;
+
+  // Clip-ready outer leg + paw silhouette path (tapered upper leg -> rounded forward-pointing paw)
+  const traceLegPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-halfW * 1.05, -halfW * 0.35);
+    ctx.quadraticCurveTo(-halfW * 1.02, sockStartY, -halfW * 0.72, pawY - halfW * 0.45);
+    ctx.quadraticCurveTo(-halfW * 0.65, pawY + halfW * 0.12, pawForward * 0.15, pawY + halfW * 0.12);
+    ctx.lineTo(pawForward * 0.85, pawY + halfW * 0.12);
+    ctx.quadraticCurveTo(
+      pawForward * 1.42,
+      pawY + halfW * 0.12,
+      pawForward * 1.35,
+      pawY - halfW * 0.42,
+    );
+    ctx.quadraticCurveTo(
+      halfW * 0.92,
+      pawY - halfW * 0.82,
+      halfW * 0.86,
+      sockStartY,
+    );
+    ctx.quadraticCurveTo(halfW * 1.05, legLen * 0.2, halfW * 1.05, -halfW * 0.35);
+    ctx.closePath();
+  };
+
+  // Fill dark upper leg fur
+  traceLegPath();
+  ctx.fillStyle = furColor;
+  ctx.fill();
+
+  // Fill crisp white sock on lower 46% clipped cleanly inside leg silhouette
+  ctx.save();
+  traceLegPath();
+  ctx.clip();
+  ctx.fillStyle = sockColor;
+  ctx.beginPath();
+  ctx.rect(-legWidth * 2, sockStartY, legWidth * 4, legLen);
+  ctx.fill();
+  ctx.restore();
+
+  // Cel-shaded outer outline
+  traceLegPath();
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = lineW;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  // Cute tiny toe crease on the front of the white paw
+  ctx.beginPath();
+  ctx.moveTo(pawForward * 0.72, pawY - halfW * 0.25);
+  ctx.lineTo(pawForward * 0.78, pawY + halfW * 0.08);
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = Math.max(1.0, lineW * 0.75);
+  ctx.stroke();
+
+  // Dainty Victorian cream lace + antique-gold pearl wrist cuff for NOVA Lady front legs
+  if (showLaceCuff) {
+    const cuffY = sockStartY;
+    const cuffRx = halfW * 1.12;
+    const cuffRy = Math.max(2.6, halfW * 0.38);
+    ctx.fillStyle = isFar ? "#e6d8be" : "#f7ecd7";
+    ctx.strokeStyle = "#5c4033";
+    ctx.lineWidth = Math.max(0.9, lineW * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(0.6, cuffY, cuffRx, cuffRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 3 tiny antique-gold pearl beads along the center of the lace cuff
+    const pearlR = Math.max(1.1, cuffRy * 0.38);
+    ctx.fillStyle = isFar ? "#c9a45c" : "#ebd08b";
+    for (const px of [-cuffRx * 0.48, 0.6, cuffRx * 0.52]) {
+      ctx.beginPath();
+      ctx.arc(px, cuffY, pearlR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // For near legs, softly blend the top hip cap into the dark torso so there is no seam
+  if (!isFar) {
+    ctx.beginPath();
+    ctx.ellipse(0, -halfW * 0.25, halfW * 0.98, halfW * 0.52, 0, 0, Math.PI * 2);
+    ctx.fillStyle = furColor;
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+type CostumeRenderMode =
+  | "sitting"
+  | "walking"
+  | "perch"
+  | "drag_scruff"
+  | "drag_flail"
+  | "drag_pout"
+  | "edge_peek"
+  | "deep_sleep";
+
+interface CostumeAnchor {
+  cx: number;
+  cy: number;
+  w: number;
+  angleDeg: number;
+}
+
+const COSTUME_ANCHORS: Record<
+  Exclude<CostumeRenderMode, "deep_sleep" | "edge_peek">,
+  {
+    hatGentleman: CostumeAnchor;
+    hatLady: CostumeAnchor;
+    monocle: CostumeAnchor;
+    coatGentleman: CostumeAnchor;
+    capeletLady: CostumeAnchor;
+    pawCuffLeft?: CostumeAnchor;
+    pawCuffRight?: CostumeAnchor;
+  }
+> = {
+  sitting: {
+    hatGentleman: { cx: 0.475, cy: 0.142, w: 0.315, angleDeg: -6 },
+    hatLady: { cx: 0.495, cy: 0.152, w: 0.345, angleDeg: -5 },
+    monocle: { cx: 0.60, cy: 0.395, w: 0.175, angleDeg: 0 },
+    coatGentleman: { cx: 0.48, cy: 0.688, w: 0.44, angleDeg: 0 },
+    capeletLady: { cx: 0.48, cy: 0.672, w: 0.49, angleDeg: 0 },
+    pawCuffLeft: { cx: 0.395, cy: 0.855, w: 0.132, angleDeg: -4 },
+    pawCuffRight: { cx: 0.555, cy: 0.855, w: 0.132, angleDeg: 4 },
+  },
+  walking: {
+    hatGentleman: { cx: 0.68, cy: 0.17, w: 0.30, angleDeg: 4 },
+    hatLady: { cx: 0.70, cy: 0.18, w: 0.34, angleDeg: 5 },
+    monocle: { cx: 0.70, cy: 0.455, w: 0.16, angleDeg: 0 },
+    coatGentleman: { cx: 0.635, cy: 0.68, w: 0.34, angleDeg: 6 },
+    capeletLady: { cx: 0.625, cy: 0.67, w: 0.39, angleDeg: 6 },
+  },
+  perch: {
+    hatGentleman: { cx: 0.425, cy: 0.195, w: 0.30, angleDeg: -5 },
+    hatLady: { cx: 0.445, cy: 0.205, w: 0.33, angleDeg: -4 },
+    monocle: { cx: 0.52, cy: 0.425, w: 0.165, angleDeg: 0 },
+    coatGentleman: { cx: 0.42, cy: 0.67, w: 0.40, angleDeg: 0 },
+    capeletLady: { cx: 0.42, cy: 0.655, w: 0.45, angleDeg: 0 },
+    pawCuffLeft: { cx: 0.33, cy: 0.78, w: 0.12, angleDeg: -8 },
+    pawCuffRight: { cx: 0.485, cy: 0.80, w: 0.12, angleDeg: 6 },
+  },
+  drag_scruff: {
+    hatGentleman: { cx: 0.415, cy: 0.14, w: 0.275, angleDeg: -10 },
+    hatLady: { cx: 0.435, cy: 0.15, w: 0.305, angleDeg: -8 },
+    monocle: { cx: 0.48, cy: 0.36, w: 0.15, angleDeg: -4 },
+    coatGentleman: { cx: 0.425, cy: 0.565, w: 0.35, angleDeg: -4 },
+    capeletLady: { cx: 0.425, cy: 0.555, w: 0.39, angleDeg: -4 },
+  },
+  drag_flail: {
+    hatGentleman: { cx: 0.48, cy: 0.125, w: 0.305, angleDeg: -6 },
+    hatLady: { cx: 0.50, cy: 0.135, w: 0.335, angleDeg: -5 },
+    monocle: { cx: 0.59, cy: 0.365, w: 0.165, angleDeg: 0 },
+    coatGentleman: { cx: 0.485, cy: 0.59, w: 0.38, angleDeg: 0 },
+    capeletLady: { cx: 0.485, cy: 0.575, w: 0.42, angleDeg: 0 },
+  },
+  drag_pout: {
+    hatGentleman: { cx: 0.485, cy: 0.13, w: 0.295, angleDeg: -4 },
+    hatLady: { cx: 0.50, cy: 0.14, w: 0.325, angleDeg: -4 },
+    monocle: { cx: 0.585, cy: 0.37, w: 0.16, angleDeg: 0 },
+    coatGentleman: { cx: 0.485, cy: 0.585, w: 0.36, angleDeg: 0 },
+    capeletLady: { cx: 0.485, cy: 0.575, w: 0.40, angleDeg: 0 },
+  },
+};
+
+function drawAnchoredAccessory(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  drawX: number,
+  drawY: number,
+  spriteSize: number,
+  anchor: CostumeAnchor,
+  extraOffsetY = 0,
+): void {
+  if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return;
+  }
+  const w = spriteSize * anchor.w;
+  const h = (w * img.naturalHeight) / img.naturalWidth;
+  const cx = drawX + spriteSize * anchor.cx;
+  const cy = drawY + spriteSize * anchor.cy + extraOffsetY;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (anchor.angleDeg !== 0) {
+    ctx.rotate((anchor.angleDeg * Math.PI) / 180);
+  }
+  ctx.drawImage(img, -w * 0.5, -h * 0.5, w, h);
+  ctx.restore();
+}
+
+function drawPetCostumeLayers(
+  ctx: CanvasRenderingContext2D,
+  costume: PetCostumeSettings | undefined,
+  mode: CostumeRenderMode,
+  drawX: number,
+  drawY: number,
+  spriteSize: number,
+  breathWave: number,
+): void {
+  if (!costume || mode === "deep_sleep" || mode === "edge_peek") {
+    return;
+  }
+  const hasAny =
+    costume.hat !== "none" ||
+    costume.eyewear !== "none" ||
+    costume.neckwear !== "none" ||
+    (costume.pawwear && costume.pawwear !== "none");
+  if (!hasAny) {
+    return;
+  }
+  const anchors = COSTUME_ANCHORS[mode];
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // 0. Dainty cream lace & pearl front paw cuffs (sitting / perching)
+  if (
+    costume.pawwear === "lady_cuffs" &&
+    anchors.pawCuffLeft &&
+    anchors.pawCuffRight
+  ) {
+    const cuffImg = getCostumeLayerSprite("paws_lady_cuffs");
+    drawAnchoredAccessory(ctx, cuffImg, drawX, drawY, spriteSize, anchors.pawCuffLeft);
+    drawAnchoredAccessory(ctx, cuffImg, drawX, drawY, spriteSize, anchors.pawCuffRight);
+  }
+
+  // 1. Upper-body coat / shoulder capelet (subtle gentle chest breath follow)
+  if (costume.neckwear === "gentleman_coat") {
+    drawAnchoredAccessory(
+      ctx,
+      getCostumeLayerSprite("neck_gentleman_coat"),
+      drawX,
+      drawY,
+      spriteSize,
+      anchors.coatGentleman,
+      -breathWave * 0.35,
+    );
+  } else if (costume.neckwear === "lady_capelet") {
+    drawAnchoredAccessory(
+      ctx,
+      getCostumeLayerSprite("neck_lady_capelet"),
+      drawX,
+      drawY,
+      spriteSize,
+      anchors.capeletLady,
+      -breathWave * 0.35,
+    );
+  }
+
+  // 2. Eyewear (vintage gold monocle)
+  if (costume.eyewear === "monocle") {
+    drawAnchoredAccessory(
+      ctx,
+      getCostumeLayerSprite("eye_monocle"),
+      drawX,
+      drawY,
+      spriteSize,
+      anchors.monocle,
+    );
+  }
+
+  // 3. Hat (crimson gentleman top hat or emerald rose lady fascinator)
+  if (costume.hat === "gentleman_red") {
+    drawAnchoredAccessory(
+      ctx,
+      getCostumeLayerSprite("hat_gentleman_red"),
+      drawX,
+      drawY,
+      spriteSize,
+      anchors.hatGentleman,
+    );
+  } else if (costume.hat === "lady_rose") {
+    drawAnchoredAccessory(
+      ctx,
+      getCostumeLayerSprite("hat_lady_rose"),
+      drawX,
+      drawY,
+      spriteSize,
+      anchors.hatLady,
+    );
+  }
+
+  ctx.restore();
+}
+
 function drawPetFrame(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -918,6 +1298,11 @@ function drawPetFrame(
     connected: boolean;
     isStreaming: boolean;
     isDragging: boolean;
+    dragPose: DragPose;
+    costume?: PetCostumeSettings;
+    costumeMode: CostumeRenderMode;
+    showLadyTailRing: boolean;
+    showLadyPawCuffs: boolean;
     isWalking: boolean;
     facingDir: -1 | 1;
     walkPhaseRad: number;
@@ -925,6 +1310,7 @@ function drawPetFrame(
     sprite: CanvasImageSource | null;
     prevSprite: CanvasImageSource | null;
     tailSprite: HTMLImageElement | null;
+    walkRig: { body: HTMLImageElement; tail: HTMLImageElement } | null;
     spriteBlendAlpha: number;
     ripples: readonly PatRipple[];
     particles: readonly FloatingParticle[];
@@ -935,10 +1321,19 @@ function drawPetFrame(
   const g = computePetGeometry(width, height);
   const { body, palette } = frame;
 
-  // Smooth subtle stride lift complementing the 4-frame side-view leg walk cycle
+  const walkRigPose =
+    options.isWalking && options.walkRig
+      ? computeQuadrupedWalkRig(options.walkPhaseRad)
+      : null;
+
+  // Smooth subtle stride lift complementing the articulated quadruped walk rig
   const walkStep = options.isWalking ? Math.abs(Math.sin(options.walkPhaseRad)) : 0;
-  const walkBobY = options.isWalking ? -walkStep * 1.8 : 0;
-  const walkRollRad = 0;
+  const walkBobY = walkRigPose
+    ? walkRigPose.bodyBobPx
+    : options.isWalking
+      ? -walkStep * 1.8
+      : 0;
+  const walkRollRad = walkRigPose ? walkRigPose.bodyPitchRad : 0;
   const walkSquashX = 1;
   const walkSquashY = 1;
 
@@ -946,7 +1341,7 @@ function drawPetFrame(
   const lift =
     Math.max(0, -body.offsetY) +
     (options.isDragging ? 0.16 : 0) +
-    (options.isWalking ? walkStep * 0.06 : 0);
+    (options.isWalking ? walkStep * 0.04 : 0);
   const shadowScale = clamp(1 - lift * 1.45, 0.45, 1.18) * body.scaleX;
   const shadowAlpha = clamp(0.24 - lift * 0.42, 0.05, 0.28);
   const shadowX = g.cx + body.offsetX * g.bodyW * 0.72;
@@ -966,28 +1361,48 @@ function drawPetFrame(
   ctx.fill();
   ctx.restore();
 
-  // 2. Transform into companion body space (with dangling sway when picked up/dragged)
-  const dragSwayRad = options.isDragging
-    ? Math.sin(frame.timeSec * 11.5) * 0.095
-    : 0;
-  const dragLiftY = options.isDragging ? -6 : 0;
-  const dragStretchX = options.isDragging ? 0.96 : 1;
-  const dragStretchY = options.isDragging ? 1.05 : 1;
+  // 2. Transform into companion body space (pose-aware dangle sway when lifted/dragged)
+  let dragSwayRad = 0;
+  let dragLiftY = 0;
+  let dragStretchX = 1;
+  let dragStretchY = 1;
+  if (options.isDragging) {
+    dragLiftY = -6;
+    if (options.dragPose === "scruff") {
+      // Gentle pendulum dangle when lifted by the scruff of the neck
+      dragSwayRad = Math.sin(frame.timeSec * 6.2) * 0.075;
+      dragStretchX = 0.985;
+      dragStretchY = 1.025;
+    } else if (options.dragPose === "flail") {
+      // Energetic side-to-side struggle when flailing paws
+      dragSwayRad = Math.sin(frame.timeSec * 14.0) * 0.09;
+      dragStretchX = 1.01;
+      dragStretchY = 1.01;
+    } else {
+      // Subtle shy quiver when pouting/aggrieved
+      dragSwayRad = Math.sin(frame.timeSec * 8.5) * 0.038;
+      dragStretchX = 0.99;
+      dragStretchY = 1.015;
+    }
+  }
+
+  // Anchor breathing scale near the paws so the feet stay planted while the chest rises naturally
+  const finalScaleX = body.scaleX * dragStretchX * walkSquashX;
+  const finalScaleY = body.scaleY * dragStretchY * walkSquashY;
+  const pawsAnchorY = g.bodyH * 0.62;
+  const breathAnchorCompY = options.isDragging ? 0 : (1 - finalScaleY) * pawsAnchorY;
 
   ctx.save();
   ctx.translate(
     g.cx + body.offsetX * g.bodyW,
-    g.cy + body.offsetY * g.bodyH + dragLiftY + walkBobY,
+    g.cy + body.offsetY * g.bodyH + dragLiftY + walkBobY + breathAnchorCompY,
   );
   ctx.rotate(body.rotationRad + dragSwayRad + options.idleTiltRad + walkRollRad);
-  ctx.scale(
-    body.scaleX * dragStretchX * walkSquashX,
-    body.scaleY * dragStretchY * walkSquashY,
-  );
+  ctx.scale(finalScaleX, finalScaleY);
 
   const sprite = options.sprite;
 
-  if (sprite) {
+  if (sprite || (options.walkRig && walkRigPose)) {
     // 2s-a. Soft ambient glow behind the illustrated cow cat while speaking/streaming
     if (options.isStreaming) {
       const pulse = 0.5 + 0.5 * Math.sin(frame.timeSec * 6.0);
@@ -1003,7 +1418,7 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. 2D Layered chibi cow-cat (animated tail behind body + expression sprite + bell glint)
+    // 2s-b. 2D Layered chibi cow-cat (articulated 60fps walk rig OR animated tail + expression sprite)
     const spriteSize = g.unit * 0.90;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
@@ -1021,58 +1436,175 @@ function drawPetFrame(
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
 
-    // Layer 1: Independent animated tail pivoted at the hip root behind the body
-    if (options.tailSprite) {
-      const tailAngle = computeTailWagAngleRad(
-        frame.emotion,
-        frame.timeSec,
-        options.isWalking,
-        options.walkPhaseRad,
-        options.isStreaming,
-      );
-      const pivotX = drawX + spriteSize * TAIL_PIVOT_NORM.x;
-      const pivotY = drawY + spriteSize * TAIL_PIVOT_NORM.y;
-      ctx.save();
-      ctx.translate(pivotX, pivotY);
-      ctx.rotate(tailAngle);
-      ctx.drawImage(
-        options.tailSprite,
-        drawX - pivotX,
-        drawY - pivotY,
-        spriteSize,
-        spriteSize,
-      );
-      ctx.restore();
-    }
+    if (options.walkRig && walkRigPose) {
+      const legLen = spriteSize * (74 / 384);
+      const legWidth = spriteSize * (34 / 384);
 
-    // Layer 2: Tail-free body & expression sprite (opacity-preserving cross-fade on emotion change)
-    const blend = clamp(options.spriteBlendAlpha, 0, 1);
-    if (
-      options.prevSprite &&
-      options.prevSprite !== sprite &&
-      blend < 0.995
-    ) {
-      const { prevAlpha, nextAlpha } = computeCrossFadeAlphas(blend);
-      ctx.globalAlpha = prevAlpha;
-      ctx.drawImage(options.prevSprite, drawX, drawY, spriteSize, spriteSize);
+      // Layer 1: Articulated side-view walking tail behind rump
+      const tailPivotX = drawX + spriteSize * WALK_TAIL_PIVOT_NORM.x;
+      const tailPivotY = drawY + spriteSize * WALK_TAIL_PIVOT_NORM.y;
+      ctx.save();
+      ctx.translate(tailPivotX, tailPivotY);
+      ctx.rotate(walkRigPose.tailAngleRad);
+      ctx.drawImage(
+        options.walkRig.tail,
+        drawX - tailPivotX,
+        drawY - tailPivotY,
+        spriteSize,
+        spriteSize,
+      );
+      if (options.showLadyTailRing) {
+        drawAnchoredAccessory(
+          ctx,
+          getCostumeLayerSprite("tail_lady_star_lace"),
+          drawX - tailPivotX,
+          drawY - tailPivotY,
+          spriteSize,
+          { cx: 0.14, cy: 0.44, w: 0.088, angleDeg: -22 },
+        );
+      }
+      ctx.restore();
+
+      // Layer 2: Far-side legs (behind torso, slightly shaded for 3D depth)
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      ctx.globalAlpha = nextAlpha;
-      ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
-    } else {
-      ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+      drawQuadrupedCatLeg(
+        ctx,
+        drawX + spriteSize * (134 / 384),
+        drawY + spriteSize * (294 / 384),
+        legLen * 0.96,
+        legWidth * 0.92,
+        walkRigPose.farHind,
+        true,
+        spriteSize,
+        false,
+      );
+      drawQuadrupedCatLeg(
+        ctx,
+        drawX + spriteSize * (242 / 384),
+        drawY + spriteSize * (294 / 384),
+        legLen * 0.96,
+        legWidth * 0.92,
+        walkRigPose.farFront,
+        true,
+        spriteSize,
+        options.showLadyPawCuffs,
+      );
+
+      // Layer 3: Crisp side-view head, red collar, gold bell & torso
+      ctx.shadowColor = "rgba(15, 23, 42, 0.22)";
+      ctx.shadowBlur = 9;
+      ctx.shadowOffsetY = 3;
+      ctx.drawImage(options.walkRig.body, drawX, drawY, spriteSize, spriteSize);
+
+      // Layer 4: Near-side legs (seamless hip/shoulder attachment in front)
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      drawQuadrupedCatLeg(
+        ctx,
+        drawX + spriteSize * (104 / 384),
+        drawY + spriteSize * (294 / 384),
+        legLen,
+        legWidth,
+        walkRigPose.nearHind,
+        false,
+        spriteSize,
+        false,
+      );
+      drawQuadrupedCatLeg(
+        ctx,
+        drawX + spriteSize * (214 / 384),
+        drawY + spriteSize * (294 / 384),
+        legLen,
+        legWidth,
+        walkRigPose.nearFront,
+        false,
+        spriteSize,
+        options.showLadyPawCuffs,
+      );
+    } else if (sprite) {
+      // Layer 1: Independent animated tail pivoted at the hip root behind the body
+      if (options.tailSprite) {
+        const tailAngle = computeTailWagAngleRad(
+          frame.emotion,
+          frame.timeSec,
+          options.isWalking,
+          options.walkPhaseRad,
+          options.isStreaming,
+        );
+        const pivotX = drawX + spriteSize * TAIL_PIVOT_NORM.x;
+        const pivotY = drawY + spriteSize * TAIL_PIVOT_NORM.y;
+        ctx.save();
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(tailAngle);
+        ctx.drawImage(
+          options.tailSprite,
+          drawX - pivotX,
+          drawY - pivotY,
+          spriteSize,
+          spriteSize,
+        );
+        if (options.costume?.tailwear === "lady_star_lace") {
+          drawAnchoredAccessory(
+            ctx,
+            getCostumeLayerSprite("tail_lady_star_lace"),
+            drawX - pivotX,
+            drawY - pivotY,
+            spriteSize,
+            { cx: 0.772, cy: 0.675, w: 0.098, angleDeg: 6 },
+          );
+        }
+        ctx.restore();
+      }
+
+      // Layer 2: Tail-free body & expression sprite (opacity-preserving cross-fade on emotion change)
+      const blend = clamp(options.spriteBlendAlpha, 0, 1);
+      if (
+        options.prevSprite &&
+        options.prevSprite !== sprite &&
+        blend < 0.995
+      ) {
+        const { prevAlpha, nextAlpha } = computeCrossFadeAlphas(blend);
+        ctx.globalAlpha = prevAlpha;
+        ctx.drawImage(options.prevSprite, drawX, drawY, spriteSize, spriteSize);
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.globalAlpha = nextAlpha;
+        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+      } else {
+        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+      }
     }
 
-    // Layer 3: Subtle specular glint on the golden collar bell during movement/joy
+    // Layer 5: 2D Layered NOVA costume accessories (coat/capelet -> monocle -> hat)
+    drawPetCostumeLayers(
+      ctx,
+      options.costume,
+      options.costumeMode,
+      drawX,
+      drawY,
+      spriteSize,
+      body.breathWave,
+    );
+
+    // Layer 6: Subtle specular glint on the golden collar bell (hidden if coat/capelet covers collar)
+    const hasNeckwear = Boolean(
+      options.costume &&
+        options.costume.neckwear !== "none" &&
+        options.costumeMode !== "deep_sleep",
+    );
     const bellSparkle =
-      options.isWalking || frame.emotion === "happy" || frame.emotion === "listening"
+      !hasNeckwear &&
+      (options.isWalking || frame.emotion === "happy" || frame.emotion === "listening")
         ? 0.45 + 0.55 * Math.sin(frame.timeSec * 7.5)
-        : Math.max(0, Math.sin(frame.timeSec * 1.4) - 0.85) * 4.5;
+        : !hasNeckwear
+          ? Math.max(0, Math.sin(frame.timeSec * 1.4) - 0.85) * 4.5
+          : 0;
     if (bellSparkle > 0.08) {
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      const bellX = drawX + spriteSize * (options.isWalking && !options.tailSprite ? 0.655 : 0.5);
-      const bellY = drawY + spriteSize * (options.isWalking && !options.tailSprite ? 0.605 : 0.625);
+      const bellX = drawX + spriteSize * (options.isWalking && !options.tailSprite ? 0.695 : 0.5);
+      const bellY = drawY + spriteSize * (options.isWalking && !options.tailSprite ? 0.675 : 0.625);
       ctx.fillStyle = `rgba(255, 251, 235, ${clamp(bellSparkle * 0.85, 0, 0.9).toFixed(3)})`;
       drawFourPointStar(ctx, bellX + 1.5, bellY - 1.5, 4.2 * bellSparkle, 1.3 * bellSparkle);
     }
@@ -1106,32 +1638,102 @@ function drawPetFrame(
 
     ctx.restore(); // end companion body transform
 
-    // 3. Subtle local pat-ripple rings in canvas space
+    // 3. Subtle local pat-ripple rings in canvas space (warm antique-gold shimmer)
     for (const ripple of options.ripples) {
       const p = clamp(ripple.ageSec / PAT_RIPPLE_DURATION_SEC, 0, 1);
-      const radius = 6 + p * 24;
-      const alpha = (1 - p) * 0.55;
+      const radius = 6 + p * 22;
+      const alpha = (1 - p) * 0.52;
       ctx.save();
       ctx.beginPath();
       ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2);
-      ctx.strokeStyle = rgbToCss(palette.eyeRgb, alpha);
-      ctx.lineWidth = 1.6 * (1 - p * 0.5);
+      ctx.strokeStyle = `rgba(218, 184, 92, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.5 * (1 - p * 0.45);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 4. Floating interactive particles (hearts, chimes, fish treats, sparkles)
+    // 4. Floating interactive particles — vintage NOVA Theater painted vector icons
     for (const pt of options.particles) {
       const progress = clamp(pt.ageSec / Math.max(pt.maxAgeSec, 0.1), 0, 1);
       const alpha = progress < 0.2 ? progress / 0.2 : 1 - (progress - 0.2) / 0.8;
-      const scale = 0.75 + 0.35 * Math.sin(progress * Math.PI);
+      const scale = 0.78 + 0.32 * Math.sin(progress * Math.PI);
+      const sz = pt.size * scale;
       ctx.save();
       ctx.globalAlpha = clamp(alpha, 0, 1);
-      ctx.font = `700 ${Math.round(pt.size * scale)}px "Segoe UI Emoji", "Apple Color Emoji", system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = pt.color;
-      ctx.fillText(pt.symbol, pt.x, pt.y);
+      ctx.translate(pt.x, pt.y);
+
+      if (pt.symbol === "🐟") {
+        // Vintage antique-gold & bronze painted fish treat (replaces plain OS emoji)
+        const r = sz * 0.52;
+        ctx.rotate(-0.18 + Math.sin(progress * Math.PI * 2) * 0.12);
+        ctx.fillStyle = "#d9a94e";
+        ctx.strokeStyle = "#4b3326";
+        ctx.lineWidth = 1.35;
+        // Fish tail fin
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.65, 0);
+        ctx.lineTo(-r * 1.28, -r * 0.56);
+        ctx.lineTo(-r * 1.12, 0);
+        ctx.lineTo(-r * 1.28, r * 0.56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Fish body oval
+        ctx.beginPath();
+        ctx.ellipse(r * 0.08, 0, r * 0.88, r * 0.52, 0, 0, Math.PI * 2);
+        const fGrad = ctx.createLinearGradient(0, -r * 0.5, 0, r * 0.5);
+        fGrad.addColorStop(0, "#f5dc93");
+        fGrad.addColorStop(0.55, "#cfa049");
+        fGrad.addColorStop(1, "#9a6c2c");
+        ctx.fillStyle = fGrad;
+        ctx.fill();
+        ctx.stroke();
+        // Tiny dark eye & gill arc
+        ctx.fillStyle = "#3a241b";
+        ctx.beginPath();
+        ctx.arc(r * 0.54, -r * 0.1, Math.max(1.1, r * 0.11), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(r * 0.22, 0, r * 0.26, -0.7, 0.7);
+        ctx.strokeStyle = "#5c3d28";
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+      } else if (pt.symbol === "♥") {
+        // Deep crimson velvet heart with antique-gold outline
+        const s = sz * 0.48;
+        ctx.beginPath();
+        ctx.moveTo(0, s * 0.85);
+        ctx.bezierCurveTo(-s * 1.25, s * 0.15, -s * 1.15, -s * 0.95, 0, -s * 0.28);
+        ctx.bezierCurveTo(s * 1.15, -s * 0.95, s * 1.25, s * 0.15, 0, s * 0.85);
+        ctx.closePath();
+        const hGrad = ctx.createRadialGradient(-s * 0.25, -s * 0.25, s * 0.1, 0, 0, s * 1.2);
+        hGrad.addColorStop(0, "#d44b5e");
+        hGrad.addColorStop(1, "#7f1d2d");
+        ctx.fillStyle = hGrad;
+        ctx.fill();
+        ctx.strokeStyle = "#e6c26e";
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+      } else if (pt.symbol === "✦") {
+        // Radiant antique-gold NOVA eight-pointed star
+        const outer = sz * 0.56;
+        const inner = outer * 0.24;
+        ctx.fillStyle = "#f2d680";
+        ctx.strokeStyle = "#7c5b1e";
+        ctx.lineWidth = 0.85;
+        drawFourPointStar(ctx, 0, 0, outer, inner);
+        ctx.stroke();
+        ctx.rotate(Math.PI / 4);
+        drawFourPointStar(ctx, 0, 0, outer * 0.62, inner * 0.72);
+      } else {
+        ctx.font = `700 ${Math.round(sz)}px "Georgia", "PingFang SC", serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = pt.color === "rgba(148, 163, 184, 0.72)"
+          ? "rgba(212, 175, 55, 0.55)"
+          : "#e6c26e";
+        ctx.fillText(pt.symbol, 0, 0);
+      }
       ctx.restore();
     }
     return;
@@ -1498,6 +2100,9 @@ export function PetCanvas({
   connected = true,
   isStreaming = false,
   isDragging = false,
+  dragPose = "scruff",
+  edgePeek = null,
+  costume,
   isWalking = false,
   isPerched = false,
   sleepStage = "awake",
@@ -1528,6 +2133,9 @@ export function PetCanvas({
     connected,
     isStreaming,
     isDragging,
+    dragPose,
+    edgePeek,
+    costume,
     isWalking,
     isPerched,
     sleepStage,
@@ -1540,6 +2148,9 @@ export function PetCanvas({
     connected,
     isStreaming,
     isDragging,
+    dragPose,
+    edgePeek,
+    costume,
     isWalking,
     isPerched,
     sleepStage,
@@ -1660,9 +2271,10 @@ export function PetCanvas({
     let prevSprite: CanvasImageSource | null = null;
     let blendProgress = 1;
     let walkPuffTimerSec = 0;
+    let smoothWalkPhaseRad = 0;
 
     // Autonomous idle micro-behavior scheduler (look-around / head-tilt / playful micro-hop)
-    let nextMicroBehaviorSec = 10 + Math.random() * 8;
+    let nextMicroBehaviorSec = 22 + Math.random() * 14;
     let microTimerSec = 0;
     let activeMicroKind: "none" | "look_around" | "head_tilt" = "none";
     let activeMicroAgeSec = 0;
@@ -1771,7 +2383,7 @@ export function PetCanvas({
           microTimerSec += dtSec;
           if (microTimerSec >= nextMicroBehaviorSec) {
             microTimerSec = 0;
-            nextMicroBehaviorSec = 12 + Math.random() * 14;
+            nextMicroBehaviorSec = 28 + Math.random() * 22;
             activeMicroDir = Math.random() < 0.5 ? -1 : 1;
             const roll = Math.random();
             if (roll < 0.38) {
@@ -1797,6 +2409,13 @@ export function PetCanvas({
 
       const frame = controller.step(dtSec);
 
+      // Advance 60fps continuous walk phase (1.18 strides/sec matching ~58 px/s desktop speed)
+      if (opts.isWalking) {
+        smoothWalkPhaseRad += dtSec * 7.4;
+      } else {
+        smoothWalkPhaseRad = 0;
+      }
+
       // Resolve target sprite BEFORE drawing so transitions never flash on frame 0
       const isBlinking =
         frame.leftEye.openness < 0.25 && frame.rightEye.openness < 0.25;
@@ -1804,31 +2423,77 @@ export function PetCanvas({
         opts.isDragging && frame.emotion !== "dizzy"
           ? "surprised"
           : frame.emotion;
-      const walkFrameIndex = Math.floor((opts.walkPhaseRad / (Math.PI * 2)) * 4);
-      const walkSprite = opts.isWalking ? getCowCatWalkSprite(walkFrameIndex) : null;
+      const costumePreset = resolveCostumePreset(opts.costume);
+      const activeNativeOutfit: NativeOutfitId =
+        costumePreset === "nova_gentleman" || costumePreset === "nova_lady"
+          ? costumePreset
+          : "classic";
+      // Only draw floating standalone layers for custom mix-and-match;
+      // NOVA Gentleman & NOVA Lady presets render 100% natively-worn sprites!
+      const overlayCostume =
+        costumePreset === "custom" ? opts.costume : undefined;
+
+      const peekSprite =
+        !opts.isDragging && opts.edgePeek
+          ? getCowCatPeekSprite(opts.edgePeek.pose, activeNativeOutfit)
+          : null;
+      const dragSprite = opts.isDragging
+        ? getCowCatDragSprite(opts.dragPose, activeNativeOutfit)
+        : null;
+      const walkRig =
+        !opts.isDragging && !peekSprite && opts.isWalking
+          ? getCowCatWalkRigSprites(activeNativeOutfit)
+          : null;
+      const walkFrameIndex = Math.floor((smoothWalkPhaseRad / (Math.PI * 2)) * 4);
+      const walkSprite =
+        !opts.isDragging && !peekSprite && opts.isWalking && !walkRig
+          ? getCowCatWalkSprite(walkFrameIndex)
+          : null;
       const deepSleepSprite =
-        !walkSprite &&
+        !opts.isWalking &&
         !opts.isDragging &&
+        !peekSprite &&
         effectiveEmotion === "sleepy" &&
         opts.sleepStage === "deep"
           ? getCowCatDeepSleepSprite(opts.deepSleepPose)
           : null;
       const perchSprite =
-        !walkSprite &&
+        !opts.isWalking &&
         !deepSleepSprite &&
+        !peekSprite &&
         opts.isPerched &&
         !opts.isDragging &&
         effectiveEmotion === "idle"
-          ? getCowCatPerchSprite()
+          ? getCowCatPerchSprite(activeNativeOutfit)
           : null;
-      const usingWalkSprite = walkSprite !== null;
+      const usingPeekSprite = peekSprite !== null;
+      const usingDragSprite = dragSprite !== null;
+      const usingWalkVisual = walkRig !== null || walkSprite !== null;
       const usingPerchSprite = perchSprite !== null;
       const usingDeepSleepSprite = deepSleepSprite !== null;
       const nextSprite =
+        dragSprite ??
+        peekSprite ??
         walkSprite ??
         deepSleepSprite ??
         perchSprite ??
-        getCowCatSprite(effectiveEmotion, isBlinking);
+        getCowCatSprite(effectiveEmotion, isBlinking, activeNativeOutfit);
+
+      const costumeMode: CostumeRenderMode = usingDeepSleepSprite
+        ? "deep_sleep"
+        : usingPeekSprite
+          ? "edge_peek"
+          : usingDragSprite
+            ? opts.dragPose === "scruff"
+              ? "drag_scruff"
+              : opts.dragPose === "flail"
+                ? "drag_flail"
+                : "drag_pout"
+            : usingWalkVisual
+              ? "walking"
+              : usingPerchSprite
+                ? "perch"
+                : "sitting";
 
       // Stage-1 sitting drowsy nod ("小鸡啄米"): slow droop forward, then gentle catch-up
       let drowsyNodRad = 0;
@@ -1836,7 +2501,8 @@ export function PetCanvas({
         effectiveEmotion === "sleepy" &&
         opts.sleepStage === "drowsy" &&
         !opts.isDragging &&
-        !usingDeepSleepSprite
+        !usingDeepSleepSprite &&
+        !usingPeekSprite
       ) {
         const cycle = (frame.timeSec % 4.2) / 4.2;
         drowsyNodRad =
@@ -1847,7 +2513,9 @@ export function PetCanvas({
 
       if (nextSprite && nextSprite !== activeSprite) {
         const isBlinkOrWalkSwap =
-          usingWalkSprite ||
+          usingWalkVisual ||
+          usingDragSprite ||
+          usingPeekSprite ||
           (activeEmotion === "idle" &&
             effectiveEmotion === "idle" &&
             !usingPerchSprite);
@@ -1873,22 +2541,44 @@ export function PetCanvas({
         }
       }
 
+      // Peek sprites face left from the right edge by default; mirror when peeking from the left edge.
+      const effectiveFacingDir: -1 | 1 =
+        usingPeekSprite && opts.edgePeek
+          ? opts.edgePeek.side === "left"
+            ? -1
+            : 1
+          : opts.facingDir;
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawPetFrame(ctx, logicalW, logicalH, frame, {
         dndMode: opts.dndMode,
         connected: opts.connected,
         isStreaming: opts.isStreaming,
         isDragging: opts.isDragging,
-        isWalking: opts.isWalking,
-        facingDir: opts.facingDir,
-        walkPhaseRad: opts.walkPhaseRad,
+        dragPose: opts.dragPose,
+        costume: overlayCostume,
+        costumeMode,
+        showLadyTailRing:
+          activeNativeOutfit === "nova_lady" ||
+          opts.costume?.tailwear === "lady_star_lace",
+        showLadyPawCuffs:
+          activeNativeOutfit === "nova_lady" ||
+          opts.costume?.pawwear === "lady_cuffs",
+        isWalking: opts.isWalking && !usingPeekSprite,
+        facingDir: effectiveFacingDir,
+        walkPhaseRad: smoothWalkPhaseRad,
         idleTiltRad: idleTiltRad + drowsyNodRad,
         sprite: nextSprite,
         prevSprite,
         tailSprite:
-          usingWalkSprite || usingPerchSprite || usingDeepSleepSprite
+          usingPeekSprite ||
+          usingDragSprite ||
+          usingWalkVisual ||
+          usingPerchSprite ||
+          usingDeepSleepSprite
             ? null
-            : getCowCatTailSprite(),
+            : getCowCatTailSprite(activeNativeOutfit),
+        walkRig,
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,
         particles: particlesRef.current,

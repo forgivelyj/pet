@@ -9,23 +9,24 @@
   --pet-font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular,
     Menlo, Monaco, Consolas, monospace;
 
-  --pet-glass-bg: rgba(15, 20, 32, 0.82);
-  --pet-glass-bg-elevated: rgba(20, 27, 44, 0.92);
-  --pet-glass-bg-hover: rgba(38, 49, 76, 0.88);
-  --pet-glass-border: rgba(148, 163, 184, 0.22);
-  --pet-glass-border-strong: rgba(148, 163, 184, 0.36);
-  --pet-glass-shadow: 0 12px 32px rgba(2, 6, 23, 0.45);
+  /* Minimalist NOVA Immersive Theater palette: emerald velvet + antique gold + warm ivory */
+  --pet-glass-bg: rgba(11, 29, 22, 0.86);
+  --pet-glass-bg-elevated: rgba(14, 36, 28, 0.94);
+  --pet-glass-bg-hover: rgba(26, 61, 47, 0.9);
+  --pet-glass-border: rgba(212, 175, 55, 0.28);
+  --pet-glass-border-strong: rgba(212, 175, 55, 0.48);
+  --pet-glass-shadow: 0 12px 30px rgba(4, 14, 10, 0.52);
 
-  --pet-text: #f1f5f9;
-  --pet-text-muted: #94a3b8;
-  --pet-text-dim: #64748b;
+  --pet-text: #f6efe2;
+  --pet-text-muted: #c2b8a3;
+  --pet-text-dim: #8b8270;
 
-  --pet-accent: #60a5fa;
-  --pet-accent-soft: rgba(96, 165, 250, 0.18);
-  --pet-success: #34d399;
-  --pet-warning: #fbbf24;
-  --pet-danger: #f87171;
-  --pet-danger-soft: rgba(248, 113, 113, 0.18);
+  --pet-accent: #d4af37;
+  --pet-accent-soft: rgba(212, 175, 55, 0.18);
+  --pet-success: #4ade80;
+  --pet-warning: #e6c26e;
+  --pet-danger: #c84b59;
+  --pet-danger-soft: rgba(159, 34, 52, 0.28);
 
   --pet-radius-sm: 8px;
   --pet-radius-md: 12px;
@@ -703,35 +704,39 @@ body,
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: var(--pet-text);
+  color: #e6c97a;
   font-size: 14px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.12s ease;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
 }
 
 .quick-dock__btn:hover {
   background: var(--pet-glass-bg-hover);
+  color: #fff2c6;
   transform: translateY(-1px);
 }
 
 .quick-dock__btn.is-active {
   background: var(--pet-accent-soft);
-  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.45);
+  color: #fff2c6;
+  box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.55);
 }
 
 .quick-dock__btn.is-warning {
-  background: rgba(251, 191, 36, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.5);
+  background: rgba(212, 175, 55, 0.22);
+  color: #ffe8a3;
+  box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.58);
 }
 
 .quick-dock__btn.is-danger,
 .quick-dock__btn.is-recording {
   background: var(--pet-danger-soft);
-  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.55);
+  color: #fda4af;
+  box-shadow: inset 0 0 0 1px rgba(200, 75, 89, 0.6);
   animation: pet-pulse 1.1s ease-in-out infinite;
 }
 

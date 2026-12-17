@@ -4,16 +4,23 @@ import {
   DEEP_SLEEP_DELAY_MS,
   getEmotionDecayMs,
   selectDeepSleepPose,
+  selectDragReaction,
 } from "../App";
+import { PetAnimationController } from "../renderer/animations";
 import {
   computeCrossFadeAlphas,
+  computeQuadrupedWalkRig,
   computeTailWagAngleRad,
 } from "../renderer/PetCanvas";
 import {
+  COSTUME_LAYER_URLS,
   COW_CAT_DEEP_SLEEP_URLS,
+  COW_CAT_DRAG_URLS,
   COW_CAT_PERCH_URL,
   COW_CAT_SPRITE_URLS,
   COW_CAT_TAIL_URL,
+  COW_CAT_WALK_BODY_URL,
+  COW_CAT_WALK_TAIL_URL,
   COW_CAT_WALK_URLS,
   TAIL_CUT_POLYGON_NORM,
   TAIL_PIVOT_NORM,
@@ -23,6 +30,11 @@ import {
   createInitialRoamState,
   stepRoamState,
 } from "../renderer/roaming";
+import {
+  COSTUME_PRESETS,
+  normalizeCostumeSettings,
+  resolveCostumePreset,
+} from "../ws/localBrain";
 import type { Emotion } from "../types/protocol";
 
 describe("Phase 1 idle state & blink sprites", () => {
@@ -41,7 +53,7 @@ describe("Phase 1 idle state & blink sprites", () => {
     for (const [emotion, expected] of cases) {
       expect(getEmotionDecayMs(emotion)).toBe(expected);
     }
-    expect(AUTO_NAP_IDLE_MS).toBe(180_000);
+    expect(AUTO_NAP_IDLE_MS).toBe(360_000);
   });
 
   it("registers a dedicated blink sprite distinct from sleepy and idle", () => {
@@ -136,5 +148,84 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     expect(COW_CAT_DEEP_SLEEP_URLS.loaf).toBeTruthy();
     expect(COW_CAT_DEEP_SLEEP_URLS.curl).not.toBe(COW_CAT_DEEP_SLEEP_URLS.loaf);
     expect(COW_CAT_DEEP_SLEEP_URLS.curl).not.toBe(COW_CAT_SPRITE_URLS.sleepy);
+  });
+
+  it("computes symmetric 1:1 frequency quadruped leg kinematics with exact 180-degree left/right opposition", () => {
+    expect(COW_CAT_WALK_BODY_URL).toBeTruthy();
+    expect(COW_CAT_WALK_TAIL_URL).toBeTruthy();
+
+    for (let i = 0; i < 8; i += 1) {
+      const phi = (i / 8) * Math.PI * 2;
+      const rig = computeQuadrupedWalkRig(phi);
+      // Left/right front legs and left/right hind legs must always swing in exact 180-deg opposition
+      expect(rig.nearFront.angleRad + rig.farFront.angleRad).toBeCloseTo(0, 6);
+      expect(rig.nearHind.angleRad + rig.farHind.angleRad).toBeCloseTo(0, 6);
+      // Paw lift only occurs during forward swing and stays non-negative
+      expect(rig.nearFront.liftNorm).toBeGreaterThanOrEqual(0);
+      expect(rig.farFront.liftNorm).toBeGreaterThanOrEqual(0);
+      expect(rig.nearHind.liftNorm).toBeGreaterThanOrEqual(0);
+      expect(rig.farHind.liftNorm).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("selects context-aware drag poses (deep-sleep pout, walking scruff, front flail or tsundere pout)", () => {
+    const deepWake = selectDragReaction(false, 0.1, { sleepStage: "deep" });
+    expect(deepWake.pose).toBe("pout");
+    expect(deepWake.text).toContain("美梦");
+
+    const scruff = selectDragReaction(true, 0.2);
+    expect(scruff.pose).toBe("scruff");
+    expect(scruff.text).toContain("后颈皮");
+
+    const flail = selectDragReaction(false, 0.2, { currentEmotion: "idle" });
+    expect(flail.pose).toBe("flail");
+    expect(flail.emotion).toBe("surprised");
+
+    const pout = selectDragReaction(false, 0.8, { currentEmotion: "happy" });
+    expect(pout.pose).toBe("pout");
+    expect(pout.emotion).toBe("shy");
+
+    expect(COW_CAT_DRAG_URLS.scruff).toBeTruthy();
+    expect(COW_CAT_DRAG_URLS.flail).toBeTruthy();
+    expect(COW_CAT_DRAG_URLS.pout).toBeTruthy();
+    expect(new Set(Object.values(COW_CAT_DRAG_URLS)).size).toBe(3);
+  });
+
+  it("resolves NOVA 2D layered costume presets (including Lady v7 tail/paw layers) and dual edge-peek sprites", () => {
+    expect(resolveCostumePreset(COSTUME_PRESETS.classic)).toBe("classic");
+    expect(resolveCostumePreset(COSTUME_PRESETS.nova_gentleman)).toBe("nova_gentleman");
+    expect(resolveCostumePreset(COSTUME_PRESETS.nova_lady)).toBe("nova_lady");
+    expect(COSTUME_PRESETS.nova_lady.tailwear).toBe("lady_star_lace");
+    expect(COSTUME_PRESETS.nova_lady.pawwear).toBe("lady_cuffs");
+    expect(
+      resolveCostumePreset({
+        hat: "gentleman_red",
+        eyewear: "none",
+        neckwear: "lady_capelet",
+      }),
+    ).toBe("custom");
+
+    expect(normalizeCostumeSettings(undefined)).toEqual(COSTUME_PRESETS.classic);
+    expect(Object.keys(COSTUME_LAYER_URLS)).toHaveLength(7);
+    expect(new Set(Object.values(COSTUME_LAYER_URLS)).size).toBe(7);
+  });
+
+  it("uses natural chest-expansion breathing without squishing the cat flat", () => {
+    const ctrl = new PetAnimationController("idle");
+    for (let i = 0; i < 60; i += 1) {
+      const f = ctrl.step(0.1);
+      // Inhale expands both axes gently; never squashes scaleY below 0.99 while widening scaleX
+      expect(f.body.scaleY).toBeGreaterThanOrEqual(0.99);
+      expect(f.body.scaleX).toBeGreaterThanOrEqual(0.99);
+      expect(Math.abs(f.body.scaleX - f.body.scaleY)).toBeLessThan(0.015);
+    }
+
+    ctrl.setEmotion("sleepy");
+    for (let i = 0; i < 60; i += 1) {
+      const f = ctrl.step(0.1);
+      // Sleepy resting + breathing never pancakes scaleY down to 0.90
+      expect(f.body.scaleY).toBeGreaterThanOrEqual(0.985);
+      expect(f.body.scaleX / f.body.scaleY).toBeLessThan(1.03);
+    }
   });
 });

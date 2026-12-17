@@ -154,6 +154,108 @@ export const DEFAULT_VOICE_SETTINGS: PetVoiceSettings = {
   volume: 0.95,
 };
 
+export type PetCostumeHat = "none" | "gentleman_red" | "lady_rose";
+export type PetCostumeEyewear = "none" | "monocle";
+export type PetCostumeNeckwear = "none" | "gentleman_coat" | "lady_capelet";
+export type PetCostumeTailwear = "none" | "lady_star_lace";
+export type PetCostumePawwear = "none" | "lady_cuffs";
+export type PetCostumePreset = "classic" | "nova_gentleman" | "nova_lady" | "custom";
+
+export interface PetCostumeSettings {
+  hat: PetCostumeHat;
+  eyewear: PetCostumeEyewear;
+  neckwear: PetCostumeNeckwear;
+  tailwear?: PetCostumeTailwear;
+  pawwear?: PetCostumePawwear;
+}
+
+export const DEFAULT_COSTUME_SETTINGS: Required<PetCostumeSettings> = {
+  hat: "none",
+  eyewear: "none",
+  neckwear: "none",
+  tailwear: "none",
+  pawwear: "none",
+};
+
+export const COSTUME_PRESETS: Record<
+  Exclude<PetCostumePreset, "custom">,
+  Required<PetCostumeSettings>
+> = {
+  classic: {
+    hat: "none",
+    eyewear: "none",
+    neckwear: "none",
+    tailwear: "none",
+    pawwear: "none",
+  },
+  nova_gentleman: {
+    hat: "gentleman_red",
+    eyewear: "monocle",
+    neckwear: "gentleman_coat",
+    tailwear: "none",
+    pawwear: "none",
+  },
+  nova_lady: {
+    hat: "lady_rose",
+    eyewear: "none",
+    neckwear: "lady_capelet",
+    tailwear: "lady_star_lace",
+    pawwear: "lady_cuffs",
+  },
+};
+
+export function resolveCostumePreset(
+  costume: PetCostumeSettings | undefined,
+): PetCostumePreset {
+  const c = normalizeCostumeSettings(costume);
+  if (
+    c.hat === "none" &&
+    c.eyewear === "none" &&
+    c.neckwear === "none" &&
+    c.tailwear === "none" &&
+    c.pawwear === "none"
+  ) {
+    return "classic";
+  }
+  if (
+    c.hat === "gentleman_red" &&
+    c.eyewear === "monocle" &&
+    c.neckwear === "gentleman_coat" &&
+    c.tailwear === "none" &&
+    c.pawwear === "none"
+  ) {
+    return "nova_gentleman";
+  }
+  if (
+    c.hat === "lady_rose" &&
+    c.eyewear === "none" &&
+    c.neckwear === "lady_capelet" &&
+    c.tailwear === "lady_star_lace" &&
+    c.pawwear === "lady_cuffs"
+  ) {
+    return "nova_lady";
+  }
+  return "custom";
+}
+
+export function normalizeCostumeSettings(
+  raw?: Partial<PetCostumeSettings> | null,
+): Required<PetCostumeSettings> {
+  const hat: PetCostumeHat =
+    raw?.hat === "gentleman_red" || raw?.hat === "lady_rose" ? raw.hat : "none";
+  const eyewear: PetCostumeEyewear =
+    raw?.eyewear === "monocle" ? "monocle" : "none";
+  const neckwear: PetCostumeNeckwear =
+    raw?.neckwear === "gentleman_coat" || raw?.neckwear === "lady_capelet"
+      ? raw.neckwear
+      : "none";
+  const tailwear: PetCostumeTailwear =
+    raw?.tailwear === "lady_star_lace" ? "lady_star_lace" : "none";
+  const pawwear: PetCostumePawwear =
+    raw?.pawwear === "lady_cuffs" ? "lady_cuffs" : "none";
+  return { hat, eyewear, neckwear, tailwear, pawwear };
+}
+
 export interface PetAppSettings {
   wsUrl: string;
   llmBaseUrl: string;
@@ -164,6 +266,8 @@ export interface PetAppSettings {
   roamingEnabled?: boolean;
   /** Whether the pet can perch onto nearby application window titlebars (Phase 4). */
   windowPerchEnabled?: boolean;
+  /** 2D layered costume accessories (NOVA 沉浸剧场 & free mix-and-match). */
+  costume?: PetCostumeSettings;
 }
 
 export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
@@ -174,6 +278,7 @@ export const DEFAULT_LOCAL_SETTINGS: PetAppSettings = {
   voice: { ...DEFAULT_VOICE_SETTINGS },
   roamingEnabled: true,
   windowPerchEnabled: true,
+  costume: { ...DEFAULT_COSTUME_SETTINGS },
 };
 
 const SETTINGS_STORAGE_KEY = "ai_desktop_pet_settings_v1";
@@ -279,6 +384,7 @@ export function loadPetAppSettings(defaultWsUrl?: string): PetAppSettings {
         typeof parsed.windowPerchEnabled === "boolean"
           ? parsed.windowPerchEnabled
           : true,
+      costume: normalizeCostumeSettings(parsed.costume),
     };
   } catch {
     return base;

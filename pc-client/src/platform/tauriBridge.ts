@@ -523,6 +523,26 @@ export async function setWindowFocusable(focusable: boolean): Promise<void> {
   }
 }
 
+/** Positions the frameless pet window at the left/right screen edge for escape & peek animations. */
+export async function moveToScreenEdge(
+  side: "left" | "right" | "nearest",
+  hiddenRatio: number,
+): Promise<"left" | "right"> {
+  if (!isTauriRuntime()) {
+    return side === "left" ? "left" : "right";
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    const res = await invoke<string>("move_to_screen_edge", {
+      side,
+      hiddenRatio,
+    });
+    return res === "left" ? "left" : "right";
+  } catch {
+    return side === "left" ? "left" : "right";
+  }
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
@@ -532,6 +552,7 @@ export const tauriBridge = {
   snapWindowToEdge,
   moveWindowBy,
   setRoamVelocity,
+  moveToScreenEdge,
   setWindowPerchEnabled,
   detachWindowPerch,
   tryPerchOnNearbyWindow,

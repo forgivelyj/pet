@@ -41,11 +41,11 @@ import {
 import {
   DEFAULT_PET_CANVAS_HEIGHT,
   DEFAULT_PET_CANVAS_WIDTH,
-  DEFAULT_PET_HEAD_INTENSITY,
   PetCanvas,
   type PetBodyZone,
+  type PetEdgePeekState,
 } from "./renderer/PetCanvas";
-import type { DeepSleepPose } from "./renderer/petSprites";
+import type { DeepSleepPose, DragPose } from "./renderer/petSprites";
 import {
   bounceRoamEdge,
   createInitialRoamState,
@@ -55,10 +55,14 @@ import {
 import { QuickActionDock } from "./renderer/QuickActionDock";
 import { SpeechBubble } from "./renderer/SpeechBubble";
 import {
+  COSTUME_PRESETS,
   LocalPetBrain,
   loadPetAppSettings,
+  normalizeCostumeSettings,
+  resolveCostumePreset,
   savePetAppSettings,
   type PetAppSettings,
+  type PetCostumePreset,
 } from "./ws/localBrain";
 import {
   LocalSpeechRecognizer,
@@ -315,9 +319,9 @@ export function shouldFlushOnAudioEnd(
   return true;
 }
 
-export const AUTO_NAP_IDLE_MS = 180_000;
+export const AUTO_NAP_IDLE_MS = 360_000;
 /** Delay (ms) in Stage-1 sitting drowsy sleep before lying down into Stage-2 deep sleep. */
-export const DEEP_SLEEP_DELAY_MS = 18_000;
+export const DEEP_SLEEP_DELAY_MS = 30_000;
 
 export type SleepStage = "awake" | "drowsy" | "deep";
 
@@ -376,6 +380,74 @@ function SettingsWindowRoot({ wsUrl }: { wsUrl?: string }): ReactElement {
     />
   );
 }
+
+export interface DragReaction {
+  pose: DragPose;
+  emotion: PetStateSnapshot["current_emotion"];
+  action: "none" | "nod" | "shake_head" | "bounce" | "wiggle" | "sleep_curl";
+  text: string;
+}
+
+export interface DragReactionContext {
+  currentEmotion?: PetStateSnapshot["current_emotion"];
+  sleepStage?: "awake" | "drowsy" | "deep";
+}
+
+/**
+ * Selects a context-aware lifted/dragged pose & reaction following the
+ * emotion/action transition matrix:
+ * - Lifted out of deep sleep -> grumpy wake-up tsundere pout
+ * - Caught while walking / side-facing -> scruff-lift limp pose ("别拎我后颈皮")
+ * - Lifted while sitting front-facing -> emotion-weighted choice between
+ *   flailing claws ("张牙舞爪") and tsundere pout ("瘪嘴傲娇").
+ */
+export function selectDragReaction(
+  wasWalkingOrSide: boolean,
+  rng: number = Math.random(),
+  context?: DragReactionContext,
+): DragReaction {
+  if (context?.sleepStage === "deep") {
+    return {
+      pose: "pout",
+      emotion: "shy",
+      action: "none",
+      text: "唔…谁把本喵从美梦里拎起来的，哼！",
+    };
+  }
+  if (wasWalkingOrSide) {
+    return {
+      pose: "scruff",
+      emotion: "surprised",
+      action: "wiggle",
+      text: "哎呀别拎我后颈皮喵~！",
+    };
+  }
+  const flailThreshold =
+    context?.currentEmotion === "happy" || context?.currentEmotion === "shy"
+      ? 0.35
+      : 0.65;
+  if (rng < flailThreshold) {
+    return {
+      pose: "flail",
+      emotion: "surprised",
+      action: "wiggle",
+      text: "放我下来！本喵要挠人啦喵！！",
+    };
+  }
+  return {
+    pose: "pout",
+    emotion: "shy",
+    action: "none",
+    text: "哼…谁准你随便抱本喵的，快放我下来喵！",
+  };
+}
+
+const COSTUME_PRESET_LABELS: Record<PetCostumePreset, string> = {
+  classic: "原版经典",
+  nova_gentleman: "🎩 NOVA 绅士",
+  nova_lady: "🌹 NOVA 淑女",
+  custom: "✨ 自由混搭",
+};
 
 export function App(props: AppProps): ReactElement {
   const isSettingsWindow =
@@ -930,7 +1002,27 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   );
 
   const [isDraggingPet, setIsDraggingPet] = useState(false);
+  const [dragPose, setDragPose] = useState<DragPose>("scruff");
+  const dragPoseRef = useRef<DragPose>("scruff");
+  const [edgePeek, setEdgePeek] = useState<PetEdgePeekState | null>(null);
+  const edgePeekRef = useRef<PetEdgePeekState | null>(null);
+  edgePeekRef.current = edgePeek;
+  const edgePeekTimersRef = useRef<number[]>([]);
+  const lastWalkedAtMsRef = useRef<number>(0);
   const [feedTriggerKey, setFeedTriggerKey] = useState(0);
+
+  const clearEdgePeekTimers = useCallback(() => {
+    for (const id of edgePeekTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    edgePeekTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearEdgePeekTimers();
+    };
+  }, [clearEdgePeekTimers]);
 
   const emitPlayfulReaction = useCallback(
     (
@@ -954,13 +1046,68 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     [],
   );
 
+  const returnFromEdgePeek = useCallback(
+    (byUserClick: boolean) => {
+      const current = edgePeekRef.current;
+      clearEdgePeekTimers();
+      setEdgePeek(null);
+      if (current) {
+        void tauriBridge.moveToScreenEdge(current.side, -0.35);
+      }
+      emitPlayfulReaction(
+        "happy",
+        "bounce",
+        byUserClick
+          ? "好吧…看在你主动叫本喵的份上，回来陪你啦喵！🐾"
+          : "确认安全！本喵重新登台喵~ 🐾",
+      );
+    },
+    [clearEdgePeekTimers, emitPlayfulReaction],
+  );
+
+  const triggerFlailEscapeAndPeek = useCallback(
+    (preferredSide: "left" | "right" | "nearest" = "nearest") => {
+      clearEdgePeekTimers();
+      emitPlayfulReaction("surprised", "wiggle", "哼！本喵溜啦！！");
+      void tauriBridge.moveToScreenEdge(preferredSide, 1.06).then((resolvedSide) => {
+        const t1 = window.setTimeout(() => {
+          void tauriBridge.moveToScreenEdge(resolvedSide, 0.04);
+          setEdgePeek({ side: resolvedSide, pose: "timid" });
+          emitPlayfulReaction("shy", "none", "悄悄瞄一眼…安全了吗喵？");
+          const t2 = window.setTimeout(() => {
+            if (edgePeekRef.current) {
+              returnFromEdgePeek(false);
+            }
+          }, 6500);
+          edgePeekTimersRef.current.push(t2);
+        }, 1200);
+        edgePeekTimersRef.current.push(t1);
+      });
+    },
+    [clearEdgePeekTimers, emitPlayfulReaction, returnFromEdgePeek],
+  );
+
   const handleDragStart = useCallback(() => {
     markUserInteraction();
     setContextMenu(null);
+    if (edgePeekRef.current) {
+      clearEdgePeekTimers();
+      setEdgePeek(null);
+    }
+    const wasWalkingOrSide =
+      roamStateRef.current.mode === "walking" ||
+      Date.now() - lastWalkedAtMsRef.current < 1600;
+    const reaction = selectDragReaction(wasWalkingOrSide, Math.random(), {
+      currentEmotion: intentStateRef.current.emotion,
+      sleepStage:
+        intentStateRef.current.emotion === "sleepy" ? "drowsy" : "awake",
+    });
+    dragPoseRef.current = reaction.pose;
+    setDragPose(reaction.pose);
     setIsDraggingPet(true);
-    emitPlayfulReaction("surprised", "wiggle", "哎呀别拎我后颈皮喵~！");
+    emitPlayfulReaction(reaction.emotion, reaction.action, reaction.text);
     void tauriBridge.startWindowDrag();
-  }, [emitPlayfulReaction, markUserInteraction]);
+  }, [clearEdgePeekTimers, emitPlayfulReaction, markUserInteraction]);
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
@@ -1358,20 +1505,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     });
   }, [client, handleStopVoiceCapture, markUserInteraction, triggerLocalBargeIn]);
 
-  const handleMenuToggleDebugPanel = useCallback(() => {
-    setContextMenu(null);
-    if (tauriBridge.isTauriRuntime()) {
-      void tauriBridge.openSettingsWindow();
-      return;
-    }
-    setIsDebugPanelOpen((prev) => !prev);
-  }, []);
-
-  const handleMenuPetHead = useCallback(() => {
-    setContextMenu(null);
-    handlePetHead(DEFAULT_PET_HEAD_INTENSITY);
-  }, [handlePetHead]);
-
   const handleMenuToggleAlwaysOnTop = useCallback(() => {
     setContextMenu(null);
     setAlwaysOnTop((prev) => {
@@ -1381,25 +1514,25 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     });
   }, []);
 
-  const handleMenuToggleDnd = useCallback(() => {
-    setContextMenu(null);
-    handleSendEvent("dnd_changed", "context_menu", {
-      enabled: !petState.dnd_mode,
-      reason: "manual_toggle",
-    });
-  }, [handleSendEvent, petState.dnd_mode]);
-
   const isSleepy = intentState.emotion === "sleepy";
 
   const handleToggleSleep = useCallback(() => {
     setContextMenu(null);
     if (isSleepy) {
       markUserInteraction();
+      handleSendEvent("dnd_changed", "quick_dock", {
+        enabled: false,
+        reason: "wake_from_sleep",
+      });
       handleSendEvent("system_idle", "quick_dock", {
         enabled: false,
         idle_seconds: 0,
       });
     } else {
+      handleSendEvent("dnd_changed", "quick_dock", {
+        enabled: true,
+        reason: "sleep_quiet_mode",
+      });
       handleSendEvent("system_idle", "quick_dock", {
         enabled: true,
         idle_seconds: 900,
@@ -1505,11 +1638,18 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }
       setDeepSleepPose(selectDeepSleepPose());
       setSleepStage("deep");
+      if (resolveCostumePreset(appSettings.costume) !== "classic") {
+        emitPlayfulReaction(
+          "sleepy",
+          "sleep_curl",
+          "先把礼服和帽子脱下来收好，舒舒服服趴下睡一觉喵~ 💤",
+        );
+      }
     }, DEEP_SLEEP_DELAY_MS);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [intentState.emotion]);
+  }, [appSettings.costume, emitPlayfulReaction, intentState.emotion]);
 
   const handleCycleSleepPose = useCallback(() => {
     setContextMenu(null);
@@ -1519,10 +1659,17 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     if (sleepStage !== "deep") {
       setDeepSleepPose(selectDeepSleepPose());
       setSleepStage("deep");
+      if (resolveCostumePreset(appSettings.costume) !== "classic") {
+        emitPlayfulReaction(
+          "sleepy",
+          "sleep_curl",
+          "先把礼服和帽子脱下来收好，舒舒服服趴下睡一觉喵~ 💤",
+        );
+      }
     } else {
       setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
     }
-  }, [sleepStage]);
+  }, [appSettings.costume, emitPlayfulReaction, sleepStage]);
 
   // 6c. Phase 4 Shimeji-style application window perching
   const windowPerchEnabled = appSettings.windowPerchEnabled !== false;
@@ -1578,7 +1725,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   // 6d. Phase 2 autonomous desktop roaming (native 60Hz smooth Rust movement + 4-frame walk cycle)
   const roamingEnabled = appSettings.roamingEnabled !== false;
-  const roamStateRef = useRef<RoamState>(createInitialRoamState(8));
+  const roamStateRef = useRef<RoamState>(createInitialRoamState(20));
   const lastSentRoamVxRef = useRef(0);
   const [roamUi, setRoamUi] = useState<{
     isWalking: boolean;
@@ -1595,6 +1742,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const canRoamNow =
     roamingEnabled &&
     !isPerchedOnWindow &&
+    edgePeek === null &&
     intentState.emotion === "idle" &&
     !petState.dnd_mode &&
     !intentState.isStreaming &&
@@ -1656,6 +1804,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       roamStateRef.current = next;
 
       if (next.mode === "walking") {
+        lastWalkedAtMsRef.current = now;
         if (tauriBridge.isTauriRuntime()) {
           const targetVx = next.facing * next.speedPxPerSec;
           if (lastSentRoamVxRef.current !== targetVx) {
@@ -1718,25 +1867,39 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     };
   }, []);
 
-  const handleMenuToggleRoaming = useCallback(() => {
-    setContextMenu(null);
-    handleSaveAppSettings({
-      ...appSettings,
-      roamingEnabled: !roamingEnabled,
-    });
-  }, [appSettings, handleSaveAppSettings, roamingEnabled]);
+  const activeCostumePreset = resolveCostumePreset(appSettings.costume);
 
-  const handleMenuTogglePerch = useCallback(() => {
+  const handleCycleCostumePreset = useCallback(() => {
     setContextMenu(null);
-    const next = !windowPerchEnabled;
+    markUserInteraction();
+    const order: Array<Exclude<PetCostumePreset, "custom">> = [
+      "classic",
+      "nova_gentleman",
+      "nova_lady",
+    ];
+    const curIdx = order.indexOf(
+      activeCostumePreset === "custom" ? "classic" : activeCostumePreset,
+    );
+    const nextPreset = order[(curIdx + 1) % order.length] ?? "classic";
+    const nextCostume = { ...COSTUME_PRESETS[nextPreset] };
     handleSaveAppSettings({
       ...appSettings,
-      windowPerchEnabled: next,
+      costume: nextCostume,
     });
-    if (!next) {
-      setIsPerchedOnWindow(false);
-    }
-  }, [appSettings, handleSaveAppSettings, windowPerchEnabled]);
+    const line =
+      nextPreset === "nova_gentleman"
+        ? "戴上绯红礼帽与单片眼镜，本喵现在是 NOVA 剧场绅士喵！🎩"
+        : nextPreset === "nova_lady"
+          ? "换上维多利亚短披肩和玫瑰羽帽，今天优雅登场喵~ 🌹"
+          : "换回经典蝙蝠侠奶牛猫造型啦，轻松自在喵！🐱";
+    emitPlayfulReaction("happy", "bounce", line);
+  }, [
+    activeCostumePreset,
+    appSettings,
+    emitPlayfulReaction,
+    handleSaveAppSettings,
+    markUserInteraction,
+  ]);
 
   const handleMenuPerchAction = useCallback(() => {
     setContextMenu(null);
@@ -1763,17 +1926,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     });
   }, [emitPlayfulReaction, isPerchedOnWindow, markUserInteraction]);
 
-  const handleMenuQuickChat = useCallback(() => {
-    setContextMenu(null);
-    setIsDebugPanelOpen(false);
-    setIsQuickChatOpen(true);
-  }, []);
-
-  const handleMenuReconnect = useCallback(() => {
-    setContextMenu(null);
-    handleReconnect();
-  }, [handleReconnect]);
-
   // Subscribe to Rust drag-shake, drag-end, native file-drop, and cross-window settings sync events
   useEffect(() => {
     let disposed = false;
@@ -1793,9 +1945,15 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         () => {
           if (!disposed) {
             setIsDraggingPet(false);
-            // Cute landing drop-bounce after drag finishes
             const current = intentStateRef.current;
-            if (current.emotion !== "dizzy") {
+            if (current.emotion === "dizzy") {
+              return;
+            }
+            if (dragPoseRef.current === "flail") {
+              triggerFlailEscapeAndPeek("nearest");
+            } else if (dragPoseRef.current === "pout") {
+              emitPlayfulReaction("shy", "none", "哼，下次不许随便拎本喵啦！");
+            } else {
               emitPlayfulReaction("happy", "bounce", "安全着陆喵~ 🐾");
             }
           }
@@ -1844,7 +2002,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [client, emitPlayfulReaction, handleFilesDropped, injectedClient]);
+  }, [
+    client,
+    emitPlayfulReaction,
+    handleFilesDropped,
+    injectedClient,
+    triggerFlailEscapeAndPeek,
+  ]);
 
   // Safety auto-clear for isDraggingPet in non-Tauri browser preview
   useEffect(() => {
@@ -2059,6 +2223,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             connected={connectionStatus === "connected" || isLocalMode}
             isStreaming={intentState.isStreaming}
             isDragging={isDraggingPet}
+            dragPose={dragPose}
+            edgePeek={edgePeek}
+            costume={normalizeCostumeSettings(appSettings.costume)}
             isWalking={roamUi.isWalking}
             isPerched={isPerchedOnWindow}
             sleepStage={sleepStage}
@@ -2089,8 +2256,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               onStartVoiceCapture={handleStartVoiceCapture}
               onStopVoiceCapture={handleStopVoiceCapture}
               onAbort={handleAbort}
-              dndMode={petState.dnd_mode}
-              onToggleDnd={handleMenuToggleDnd}
               isSleepy={isSleepy}
               onToggleSleep={handleToggleSleep}
               onFeedFish={handleFeedFish}
@@ -2137,7 +2302,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         </div>
       )}
 
-      {/* Right-Click Context Menu */}
+      {/* Right-Click Context Menu (Minimal & zero overlap with bottom QuickActionDock) */}
       {contextMenu !== null && (
         <div
           ref={contextMenuRef}
@@ -2155,49 +2320,62 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             type="button"
             role="menuitem"
             className={`context-menu__item${
-              isQuickChatOpen ? " context-menu__item--active" : ""
+              activeCostumePreset !== "classic" ? " context-menu__item--active" : ""
             }`}
-            data-testid="menu-quick-chat"
-            onClick={handleMenuQuickChat}
+            data-testid="menu-cycle-costume"
+            onClick={handleCycleCostumePreset}
           >
-            <span>快捷对话</span>
-            <span className="context-menu__shortcut">💬</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className="context-menu__item"
-            data-testid="menu-feed-fish"
-            onClick={handleFeedFish}
-          >
-            <span>投喂小鱼干</span>
-            <span className="context-menu__shortcut">🐟</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className="context-menu__item"
-            data-testid="menu-pet-head"
-            onClick={handleMenuPetHead}
-          >
-            <span>摸摸头</span>
-            <span className="context-menu__shortcut">🫶</span>
+            <span>切换 NOVA 装扮</span>
+            <span className="context-menu__shortcut">
+              {COSTUME_PRESET_LABELS[activeCostumePreset]}
+            </span>
           </button>
 
           <button
             type="button"
             role="menuitem"
             className={`context-menu__item${
-              isSleepy ? " context-menu__item--active" : ""
+              edgePeek !== null ? " context-menu__item--active" : ""
             }`}
-            data-testid="menu-toggle-sleep"
-            onClick={handleToggleSleep}
+            data-testid="menu-edge-peek"
+            onClick={() => {
+              setContextMenu(null);
+              markUserInteraction();
+              if (edgePeek !== null) {
+                returnFromEdgePeek(true);
+                return;
+              }
+              const side: "left" | "right" = Math.random() < 0.5 ? "left" : "right";
+              const pose = Math.random() < 0.5 ? "normal" : "timid";
+              void tauriBridge.moveToScreenEdge(side, 0.04);
+              setEdgePeek({ side, pose });
+              emitPlayfulReaction(
+                pose === "timid" ? "shy" : "listening",
+                "none",
+                pose === "timid"
+                  ? "悄悄瞄一眼…在忙什么呢喵？"
+                  : "探个头出来陪你呀喵~ 👀",
+              );
+            }}
           >
-            <span>{isSleepy ? "唤醒桌宠" : "哄它小憩"}</span>
+            <span>{edgePeek !== null ? "从屏边回来" : "屏边悄悄探头"}</span>
             <span className="context-menu__shortcut">
-              {isSleepy ? "☀️" : "😴"}
+              {edgePeek !== null ? "返回" : "探头"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className={`context-menu__item${
+              isPerchedOnWindow ? " context-menu__item--active" : ""
+            }`}
+            data-testid="menu-perch-action"
+            onClick={handleMenuPerchAction}
+          >
+            <span>{isPerchedOnWindow ? "从窗口跳下" : "趴到附近窗口"}</span>
+            <span className="context-menu__shortcut">
+              {isPerchedOnWindow ? "跳下" : "趴伏"}
             </span>
           </button>
 
@@ -2216,26 +2394,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                     : "换蜷球睡姿"
                   : "趴下熟睡"}
               </span>
-              <span className="context-menu__shortcut">🌙</span>
+              <span className="context-menu__shortcut">睡姿</span>
             </button>
           )}
 
           <div className="context-menu__divider" role="separator" />
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              isDebugPanelOpen ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-toggle-debug-panel"
-            onClick={handleMenuToggleDebugPanel}
-          >
-            <span>
-              {isDebugPanelOpen ? "折叠设置与调试面板" : "打开设置与调试面板"}
-            </span>
-            <span className="context-menu__shortcut">Ctrl+Shift+D</span>
-          </button>
 
           <button
             type="button"
@@ -2246,82 +2409,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             data-testid="menu-toggle-always-on-top"
             onClick={handleMenuToggleAlwaysOnTop}
           >
-            <span>切换置顶</span>
+            <span>窗口置顶</span>
             <span className="context-menu__shortcut">
               {alwaysOnTop ? "开" : "关"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className="context-menu__item"
-            data-testid="menu-perch-action"
-            onClick={handleMenuPerchAction}
-          >
-            <span>{isPerchedOnWindow ? "从窗口跳下" : "趴到附近窗口"}</span>
-            <span className="context-menu__shortcut">
-              {isPerchedOnWindow ? "⬇️" : "🪟"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              roamingEnabled ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-toggle-roaming"
-            onClick={handleMenuToggleRoaming}
-          >
-            <span>桌面自由漫步</span>
-            <span className="context-menu__shortcut">
-              {roamingEnabled ? "开" : "关"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              windowPerchEnabled ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-toggle-perch"
-            onClick={handleMenuTogglePerch}
-          >
-            <span>窗口边缘趴伏</span>
-            <span className="context-menu__shortcut">
-              {windowPerchEnabled ? "开" : "关"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`context-menu__item${
-              petState.dnd_mode ? " context-menu__item--active" : ""
-            }`}
-            data-testid="menu-toggle-dnd"
-            onClick={handleMenuToggleDnd}
-          >
-            <span>切换免打扰</span>
-            <span className="context-menu__shortcut">
-              {petState.dnd_mode ? "开" : "关"}
-            </span>
-          </button>
-
-          <div className="context-menu__divider" role="separator" />
-
-          <button
-            type="button"
-            role="menuitem"
-            className="context-menu__item"
-            data-testid="menu-reconnect"
-            onClick={handleMenuReconnect}
-          >
-            <span>重新连接</span>
-            <span className="context-menu__shortcut">
-              {CONNECTION_STATUS_LABELS[connectionStatus]}
             </span>
           </button>
         </div>
