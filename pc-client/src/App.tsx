@@ -35,6 +35,7 @@ import {
   type HitRect,
   type PlatformClickThroughLockPayload,
   type RoamEdgeHitPlatformPayload,
+  type ScreenEdgeDockedPayload,
   type WindowPerchChangedPayload,
   type UnlistenFn,
 } from "./platform/tauriBridge";
@@ -53,7 +54,7 @@ import {
   type RoamState,
 } from "./renderer/roaming";
 import { QuickActionDock } from "./renderer/QuickActionDock";
-import { SpeechBubble } from "./renderer/SpeechBubble";
+import { SpeechBubble, type SpeechBubbleAction } from "./renderer/SpeechBubble";
 import {
   COSTUME_PRESETS,
   LocalPetBrain,
@@ -1044,8 +1045,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       const current = edgePeekRef.current;
       clearEdgePeekTimers();
       setEdgePeek(null);
+      setShowEdgeDndPrompt(false);
       if (current) {
-        void tauriBridge.moveToScreenEdge(current.side, -0.35);
+        if (current.side === "bottom") {
+          void tauriBridge.detachWindowPerch();
+        } else {
+          void tauriBridge.moveToScreenEdge(current.side, -0.35);
+        }
       }
       emitPlayfulReaction(
         "happy",
@@ -1672,13 +1678,51 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     }
   }, [appSettings.costume, emitPlayfulReaction, sleepStage]);
 
-  // 6c. Passive taskbar / start-bar & intentional window-rim perching (zero menu/settings clutter)
+  // 6c. Passive bottom/side screen-edge dock & window-rim perching (with Yes/No DND confirm prompt)
   const [isPerchedOnWindow, setIsPerchedOnWindow] = useState(false);
+  const [showEdgeDndPrompt, setShowEdgeDndPrompt] = useState(false);
+
+  const edgeDndPromptActions: readonly SpeechBubbleAction[] | undefined =
+    showEdgeDndPrompt
+      ? [
+          {
+            id: "dnd-yes",
+            label: "是",
+            primary: true,
+            onClick: () => {
+              setShowEdgeDndPrompt(false);
+              handleSendEvent("dnd_changed", "edge_dock_prompt", {
+                enabled: true,
+                reason: "edge_dock_confirm",
+              });
+              emitPlayfulReaction(
+                "listening",
+                "none",
+                "好哒，本喵开启免打扰安静陪着你，有事随时叫我喵~",
+              );
+            },
+          },
+          {
+            id: "dnd-no",
+            label: "否",
+            onClick: () => {
+              setShowEdgeDndPrompt(false);
+              emitPlayfulReaction(
+                "happy",
+                "none",
+                "收到！那我就在边上好奇陪你聊天喵~",
+              );
+            },
+          },
+        ]
+      : undefined;
 
   useEffect(() => {
     void tauriBridge.setWindowPerchEnabled(true);
     let disposed = false;
-    let unlisten: UnlistenFn | null = null;
+    let unlistenPerch: UnlistenFn | null = null;
+    let unlistenEdgeDock: UnlistenFn | null = null;
+
     void tauriBridge
       .listenPlatformEvent<WindowPerchChangedPayload>(
         PET_PLATFORM_EVENTS.WINDOW_PERCH_CHANGED,
@@ -1688,14 +1732,54 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           }
           const perched = Boolean(payload.perched);
           setIsPerchedOnWindow(perched);
-          if (perched) {
+          if (!perched) {
+            setShowEdgeDndPrompt(false);
+          } else {
             const title = payload.window_title?.trim() ?? "";
+            // Bottom-of-screen docking is handled with its own DND confirm prompt via SCREEN_EDGE_DOCKED
+            if (title !== "屏幕底部") {
+              emitPlayfulReaction(
+                "happy",
+                "bounce",
+                "正好趴在窗口边缘看你忙活喵~ 🐾",
+              );
+            }
+          }
+        },
+      )
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlistenPerch = fn;
+        }
+      });
+
+    void tauriBridge
+      .listenPlatformEvent<ScreenEdgeDockedPayload>(
+        PET_PLATFORM_EVENTS.SCREEN_EDGE_DOCKED,
+        (payload) => {
+          if (disposed || !payload) {
+            return;
+          }
+          clearEdgePeekTimers();
+          setEdgePeek({ side: payload.edge, pose: "normal" });
+          if (!petStateRef.current.dnd_mode) {
+            setShowEdgeDndPrompt(true);
             emitPlayfulReaction(
-              "happy",
-              "bounce",
-              title === "任务栏"
-                ? "前爪搭在任务栏上沿歇一会儿喵~ 🐾"
-                : "正好趴在窗口边缘看你忙活喵~ 🐾",
+              "listening",
+              "none",
+              payload.edge === "bottom"
+                ? "我两只爪爪扒在屏幕底边好奇看你~ 要开启免打扰吗喵？"
+                : "我躲到屏边探头看你啦~ 要开启免打扰吗喵？",
+            );
+          } else {
+            emitPlayfulReaction(
+              "listening",
+              "none",
+              payload.edge === "bottom"
+                ? "本喵乖乖扒在屏幕底边安静陪你喵~"
+                : "本喵乖乖在屏边安静探头陪你喵~",
             );
           }
         },
@@ -1704,15 +1788,16 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         if (disposed) {
           fn();
         } else {
-          unlisten = fn;
+          unlistenEdgeDock = fn;
         }
       });
 
     return () => {
       disposed = true;
-      unlisten?.();
+      unlistenPerch?.();
+      unlistenEdgeDock?.();
     };
-  }, [emitPlayfulReaction]);
+  }, [clearEdgePeekTimers, emitPlayfulReaction]);
 
   // 6d. Phase 2 autonomous desktop roaming (native 60Hz smooth Rust movement + 4-frame walk cycle)
   const roamingEnabled = appSettings.roamingEnabled !== false;
@@ -2185,6 +2270,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           sourceLayer={intentState.bubbleSourceLayer}
           aborted={intentState.lastTurnAborted}
           messageKey={bubbleMessageKey}
+          autoFadeMs={showEdgeDndPrompt ? 9500 : undefined}
+          promptActions={edgeDndPromptActions}
+          onDismiss={() => setShowEdgeDndPrompt(false)}
           onHoverChange={setIsHoveringBubble}
         />
 

@@ -67,7 +67,7 @@ const PAT_RIPPLE_DURATION_SEC = 0.48;
 export type PetBodyZone = "head" | "ears" | "belly" | "bell" | "tail";
 
 export interface PetEdgePeekState {
-  side: "left" | "right";
+  side: "left" | "right" | "bottom";
   pose: PeekPose;
 }
 
@@ -1318,6 +1318,7 @@ function drawPetFrame(
     walkPhaseRad: number;
     idleTiltRad: number;
     earFlutterSec: number;
+    isBottomEdgePeek?: boolean;
     sprite: CanvasImageSource | null;
     prevSprite: CanvasImageSource | null;
     tailSprite: HTMLImageElement | null;
@@ -1585,6 +1586,11 @@ function drawPetFrame(
       }
 
       // Layer 2: Tail-free body & expression sprite (opacity-preserving cross-fade on emotion change)
+      if (options.isBottomEdgePeek) {
+        ctx.beginPath();
+        ctx.rect(drawX - 16, drawY - 16, spriteSize + 32, spriteSize * 0.64 + 16);
+        ctx.clip();
+      }
       const blend = clamp(options.spriteBlendAlpha, 0, 1);
       if (
         options.prevSprite &&
@@ -2362,8 +2368,33 @@ export function PetCanvas({
         return;
       }
 
+      const optsPeek = renderOptsRef.current;
+      const curFramePeek = controller.getCurrentFrame();
+      const isHighMotion =
+        optsPeek.isWalking ||
+        optsPeek.isDragging ||
+        optsPeek.isStreaming ||
+        hoverRef.current ||
+        particlesRef.current.length > 0 ||
+        ripplesRef.current.length > 0 ||
+        earFlutterRef.current > 0 ||
+        blendProgress < 0.995 ||
+        activeMicroKind !== "none" ||
+        curFramePeek.activeAction !== "none";
+      const minFrameIntervalMs = isHighMotion
+        ? 0
+        : optsPeek.sleepStage === "deep" && curFramePeek.emotion === "sleepy"
+          ? 100
+          : 41;
+      if (lastTimeMs !== null && nowMs - lastTimeMs < minFrameIntervalMs) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+
       const dtSec =
-        lastTimeMs === null ? 1 / 60 : Math.max(0, (nowMs - lastTimeMs) / 1000);
+        lastTimeMs === null
+          ? 1 / 60
+          : clamp((nowMs - lastTimeMs) / 1000, 0, 0.12);
       lastTimeMs = nowMs;
 
       const { width: logicalW, height: logicalH } = sizeRef.current;
@@ -2509,9 +2540,12 @@ export function PetCanvas({
       const overlayCostume =
         costumePreset === "custom" ? opts.costume : undefined;
 
+      const isBottomEdgePeek = !opts.isDragging && opts.edgePeek?.side === "bottom";
       const peekSprite =
         !opts.isDragging && opts.edgePeek
-          ? getCowCatPeekSprite(opts.edgePeek.pose, activeNativeOutfit)
+          ? opts.edgePeek.side === "bottom"
+            ? getCowCatPerchSprite(activeNativeOutfit)
+            : getCowCatPeekSprite(opts.edgePeek.pose, activeNativeOutfit)
           : null;
       const dragSprite = opts.isDragging
         ? getCowCatDragSprite(opts.dragPose, activeNativeOutfit)
@@ -2558,7 +2592,9 @@ export function PetCanvas({
       const costumeMode: CostumeRenderMode = usingDeepSleepSprite
         ? "deep_sleep"
         : usingPeekSprite
-          ? "edge_peek"
+          ? isBottomEdgePeek
+            ? "perch"
+            : "edge_peek"
           : usingDragSprite
             ? opts.dragPose === "scruff"
               ? "drag_scruff"
@@ -2617,9 +2653,9 @@ export function PetCanvas({
         }
       }
 
-      // Peek sprites face left from the right edge by default; mirror when peeking from the left edge.
+      // Side peek sprites face left from the right edge by default; mirror on the left edge.
       const effectiveFacingDir: -1 | 1 =
-        usingPeekSprite && opts.edgePeek
+        usingPeekSprite && opts.edgePeek && opts.edgePeek.side !== "bottom"
           ? opts.edgePeek.side === "left"
             ? -1
             : 1
@@ -2649,6 +2685,7 @@ export function PetCanvas({
         walkPhaseRad: smoothWalkPhaseRad,
         idleTiltRad: idleTiltRad + drowsyNodRad,
         earFlutterSec: earFlutterRef.current,
+        isBottomEdgePeek,
         sprite: nextSprite,
         prevSprite,
         tailSprite:

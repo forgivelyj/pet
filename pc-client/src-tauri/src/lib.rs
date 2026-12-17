@@ -44,6 +44,8 @@ pub const EVENT_SETTINGS_UPDATED: &str = "pet://settings_updated";
 pub const EVENT_ROAM_EDGE_HIT: &str = "pet://roam_edge_hit";
 /// Event emitted when the pet perches onto or detaches from an application window.
 pub const EVENT_WINDOW_PERCH_CHANGED: &str = "pet://window_perch_changed";
+/// Event emitted when the user drops the pet onto the bottom, left, or right screen edge.
+pub const EVENT_SCREEN_EDGE_DOCKED: &str = "pet://screen_edge_docked";
 
 /// Managed state tracking whether the user locked click-through mode via the system tray.
 #[derive(Default)]
@@ -713,20 +715,23 @@ fn try_snap_perch_to_nearby_window(
     let mon_size = monitor.size();
     let cat_box = interaction.get_cat_visual_box();
 
-    // Priority 1: Taskbar / Start-bar top rim (always present & reliable across Windows/macOS/Linux)
+    // Priority 1: Bottom of screen (two paws clinging onto bottom edge, body hidden below)
     let work_area = monitor.work_area();
     let work_bottom = work_area.position.y + work_area.size.height as i32;
+    let cat_left_px = (cat_box.left * scale).round() as i32;
+    let cat_w_px = (cat_box.width * scale).round().max(40.0) as i32;
     let cat_top_px = (cat_box.top * scale).round() as i32;
     let cat_h_px = (cat_box.height * scale).round().max(40.0) as i32;
     let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
-    let taskbar_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
-    if (paw_bottom_y - work_bottom).abs() <= taskbar_snap_px {
-        let paw_overlap = (8.0 * scale).round() as i32;
-        let perch_y = (work_bottom - (cat_top_px + cat_h_px) + paw_overlap)
-            .clamp(mon_pos.y, mon_pos.y + mon_size.height as i32 - size.height as i32);
+    let edge_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
+    if (paw_bottom_y - work_bottom).abs() <= edge_snap_px || paw_bottom_y > work_bottom {
+        // Align the cat's clinging front paws (~64% down the sprite) right onto the screen bottom edge
+        let clinging_paw_y = cat_top_px + ((cat_h_px as f64) * 0.64).round() as i32;
+        let perch_y = (work_bottom - clinging_paw_y)
+            .clamp(mon_pos.y, mon_pos.y + mon_size.height as i32 - (size.height as i32 / 2));
         let target = window_perch::PerchTarget {
             window_id: TASKBAR_PERCH_WINDOW_ID,
-            window_title: "任务栏".to_string(),
+            window_title: "屏幕底部".to_string(),
             perch_x: pos.x,
             perch_y,
             offset_x: 0,
@@ -739,10 +744,61 @@ fn try_snap_perch_to_nearby_window(
         };
         perch_state.set_active(Some(target));
         let _ = app.emit(EVENT_WINDOW_PERCH_CHANGED, payload.clone());
+        let _ = app.emit(
+            EVENT_SCREEN_EDGE_DOCKED,
+            serde_json::json!({ "edge": "bottom" }),
+        );
         return Some(payload);
     }
 
-    // Priority 2: Intentional drop right onto a visible non-occluded app window top rim
+    // Priority 2: Left or right screen edge -> side-edge peeking
+    let mon_left = mon_pos.x;
+    let mon_right = mon_pos.x + mon_size.width as i32;
+    let cat_screen_left = pos.x + cat_left_px;
+    let cat_screen_right = cat_screen_left + cat_w_px;
+    let side_edge: Option<&str> = if (cat_screen_left - mon_left).abs() <= edge_snap_px
+        || cat_screen_left < mon_left
+    {
+        Some("left")
+    } else if (mon_right - cat_screen_right).abs() <= edge_snap_px
+        || cat_screen_right > mon_right
+    {
+        Some("right")
+    } else {
+        None
+    };
+    if let Some(edge) = side_edge {
+        let win_w = size.width as i32;
+        let tucked_x = if edge == "left" {
+            mon_left - ((win_w as f64) * 0.04).round() as i32
+        } else {
+            mon_right - win_w + ((win_w as f64) * 0.04).round() as i32
+        };
+        let target = window_perch::PerchTarget {
+            window_id: TASKBAR_PERCH_WINDOW_ID,
+            window_title: if edge == "left" {
+                "左屏边".to_string()
+            } else {
+                "右屏边".to_string()
+            },
+            perch_x: tucked_x,
+            perch_y: pos.y,
+            offset_x: 0,
+        };
+        interaction.set_roam_vx(0.0);
+        let _ = window.set_position(PhysicalPosition::new(target.perch_x, target.perch_y));
+        perch_state.set_active(Some(target));
+        let _ = app.emit(
+            EVENT_SCREEN_EDGE_DOCKED,
+            serde_json::json!({ "edge": edge }),
+        );
+        return Some(window_perch::WindowPerchChangedPayload {
+            perched: false,
+            window_title: None,
+        });
+    }
+
+    // Priority 3: Visible non-occluded app window top rim (90px snap radius)
     let windows = window_perch::list_visible_app_windows(std::process::id());
     let target = window_perch::find_best_perch_target(
         pos.x,

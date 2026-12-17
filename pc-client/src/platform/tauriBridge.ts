@@ -23,11 +23,17 @@ export const PET_PLATFORM_EVENTS = {
   SETTINGS_UPDATED: "pet://settings_updated",
   ROAM_EDGE_HIT: "pet://roam_edge_hit",
   WINDOW_PERCH_CHANGED: "pet://window_perch_changed",
+  SCREEN_EDGE_DOCKED: "pet://screen_edge_docked",
 } as const;
 
 export type PetPlatformEventName =
   | (typeof PET_PLATFORM_EVENTS)[keyof typeof PET_PLATFORM_EVENTS]
   | (string & {});
+
+/** Payload emitted when the user drops the pet against the bottom, left, or right screen edge. */
+export interface ScreenEdgeDockedPayload {
+  edge: "bottom" | "left" | "right";
+}
 
 /** P1 payload emitted by src-tauri/src/env_monitor.rs on `pet://dnd_changed`. */
 export interface DndChangedPlatformPayload {

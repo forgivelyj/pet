@@ -26,6 +26,13 @@ import type { Emotion, SourceLayer } from "../types/protocol";
 
 export const DEFAULT_SPEECH_BUBBLE_FADE_MS = 6500;
 
+export interface SpeechBubbleAction {
+  id: string;
+  label: string;
+  primary?: boolean;
+  onClick: () => void;
+}
+
 export interface SpeechBubbleProps {
   /** Incremental or completed speech text accumulated from `intent` frames. */
   text: string;
@@ -55,6 +62,8 @@ export interface SpeechBubbleProps {
   onDismiss?: () => void;
   /** Optional callback reporting hover state for click-through coordination. */
   onHoverChange?: (hovered: boolean) => void;
+  /** Optional inline quick-confirm buttons (e.g. Yes/No DND prompt when docked at screen edge). */
+  promptActions?: readonly SpeechBubbleAction[];
   /** Optional extra CSS class name. */
   className?: string;
 }
@@ -139,6 +148,7 @@ export function SpeechBubble({
   dismissOnClick = true,
   onDismiss,
   onHoverChange,
+  promptActions,
   className,
 }: SpeechBubbleProps): ReactElement {
   const showThinking = (isThinking || emotion === "thinking") && text.length === 0;
@@ -333,14 +343,57 @@ export function SpeechBubble({
           </div>
         </div>
       ) : (
-        <p className="speech-bubble__text" data-testid="speech-bubble-text">
-          {text}
-          {isStreaming && (
-            <span aria-hidden="true" style={STREAM_CARET_STYLE}>
-              ▍
-            </span>
+        <>
+          <p className="speech-bubble__text" data-testid="speech-bubble-text">
+            {text}
+            {isStreaming && (
+              <span aria-hidden="true" style={STREAM_CARET_STYLE}>
+                ▍
+              </span>
+            )}
+          </p>
+          {promptActions && promptActions.length > 0 && isVisible && (
+            <div
+              className="speech-bubble__actions"
+              data-testid="speech-bubble-actions"
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 6,
+                marginTop: 7,
+              }}
+            >
+              {promptActions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  data-testid={`speech-action-${act.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    act.onClick();
+                  }}
+                  style={{
+                    padding: "3px 11px",
+                    borderRadius: 999,
+                    border: act.primary
+                      ? "1px solid rgba(212, 175, 55, 0.75)"
+                      : "1px solid rgba(212, 175, 55, 0.28)",
+                    background: act.primary
+                      ? "rgba(212, 175, 55, 0.22)"
+                      : "rgba(14, 34, 26, 0.65)",
+                    color: act.primary ? "#f3d580" : "#e2d9c8",
+                    fontSize: 11.5,
+                    fontWeight: act.primary ? 600 : 400,
+                    cursor: "pointer",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  {act.label}
+                </button>
+              ))}
+            </div>
           )}
-        </p>
+        </>
       )}
     </div>
   );
