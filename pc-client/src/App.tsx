@@ -1189,9 +1189,23 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     lastMs: 0,
   });
   const isPerchedOnWindowRef = useRef(false);
+  const sleepStageRef = useRef<SleepStage>("awake");
+  const handleToggleSleepRef = useRef<() => void>(() => {});
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
+      if (sleepStageRef.current === "deep") {
+        if (isDoubleTap) {
+          handleToggleSleepRef.current();
+        } else {
+          emitPlayfulReaction(
+            "sleepy",
+            "none",
+            "呼噜…别吵本喵做小鱼干美梦嘛…双击叫醒我喵 💤",
+          );
+        }
+        return;
+      }
       markUserInteraction();
       if (isFishTeaseRef.current) {
         isFishTeaseRef.current = false;
@@ -1229,15 +1243,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         return;
       }
 
-      // Facial micro-animations (wink / nose-scrunch / whisker-twitch) render in sitting pose;
-      // while clinging to the bottom edge or perched, reply with a cozy perched reaction instead.
+      // Single-eye wink and nose-scrunch render in sitting pose; whiskers & chin work in both sitting and perched!
       const isPerchPose = activeEdge?.side === "bottom" || isPerchedOnWindowRef.current;
       if (
         isPerchPose &&
-        (zone === "eye_left" ||
-          zone === "eye_right" ||
-          zone === "nose" ||
-          zone === "mouth")
+        (zone === "eye_left" || zone === "eye_right" || zone === "nose")
       ) {
         emitPlayfulReaction(
           "idle",
@@ -1268,8 +1278,16 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           "idle",
           "none",
           isDoubleTap
-            ? "胡须呼呼抖起来啦~ 是要给本喵喂小鱼干吗喵？"
-            : "小胡须抖了抖~ 嘴角痒痒的喵~",
+            ? "胡须呼呼抖起来啦~ 别总拨弄本喵的胡子嘛喵！"
+            : "小胡须抖了抖~ 碰到胡须好痒痒呀喵~",
+        );
+      } else if (zone === "chin") {
+        emitPlayfulReaction(
+          "happy",
+          "wiggle",
+          isDoubleTap
+            ? "咕噜咕噜~ 闭眼享受挠下巴中，别停呀喵 ♥"
+            : "呼噜呼噜…挠下巴最舒服了喵~ 再多挠一会儿嘛 ♥",
         );
       } else if (zone === "ears") {
         emitPlayfulReaction(
@@ -1284,15 +1302,15 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const neckLine =
           preset === "nova_gentleman"
             ? isDoubleTap
-              ? "领结已经被你理得笔挺啦，本喵很满意喵~"
-              : "帮本喵整理领结和马甲吗，真有礼貌喵~"
+              ? "领结和马甲领口已经被你理得笔挺啦，本喵很满意喵~"
+              : "帮本喵整理领结和衣领吗？真有绅士风度喵~"
             : preset === "nova_lady"
               ? isDoubleTap
-                ? "珍珠蕾丝披肩要轻柔一点碰哦喵~"
-                : "这条珍珠短披肩很配本喵对吧喵~"
+                ? "蝴蝶结和珍珠蕾丝披肩理得漂漂亮亮啦喵~"
+                : "帮本喵整理领口蝴蝶结吗？要轻柔一点哦喵~"
               : isDoubleTap
-                ? "叮铃叮铃~ 我一直在听呢喵！"
-                : "叮铃~ 轻碰领口铃铛叫我有事吗喵？";
+                ? "叮铃叮铃~ 小铃铛响个不停，本喵一直在听呢喵！"
+                : "叮铃~ 轻碰领口小铃铛，是在叫本喵吗喵？";
         emitPlayfulReaction("listening", "wiggle", neckLine);
       } else if (zone === "paws") {
         emitPlayfulReaction(
@@ -1303,6 +1321,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             : "哎呀，轻点牵小肉垫嘛，会害羞的喵~",
         );
       } else if (zone === "hind_paws") {
+        if (activeEdge?.side === "bottom") {
+          setEdgePeek(null);
+          edgePeekRef.current = null;
+          setShowEdgeDndPrompt(false);
+        } else if (isPerchedOnWindowRef.current) {
+          setIsPerchedOnWindow(false);
+          void tauriBridge.detachWindowPerch();
+        }
         emitPlayfulReaction(
           "surprised",
           "bounce",
@@ -1457,8 +1483,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   useEffect(() => {
     if (!isFishTeaseMode) {
+      document.body.classList.remove("fish-tease-cursor");
       return;
     }
+    document.body.classList.add("fish-tease-cursor");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         stopFishTeaseMode(true);
@@ -1466,6 +1494,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.body.classList.remove("fish-tease-cursor");
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [isFishTeaseMode, stopFishTeaseMode]);
@@ -1944,6 +1973,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     isSleepy,
     markUserInteraction,
   ]);
+  sleepStageRef.current = sleepStage;
+  handleToggleSleepRef.current = handleToggleSleep;
 
   // 6a. Auto-decay transient emotions back to "idle" once streaming/voice/drag settles.
   useEffect(() => {
@@ -2775,7 +2806,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             walkPhaseRad={roamUi.walkPhaseRad}
             walkCadence={
               isFishTeaseMode
-                ? 8.4
+                ? 10.2
                 : escapeSprintRef.current.active
                   ? escapeSprintRef.current.cadenceRadPerSec
                   : 6.0

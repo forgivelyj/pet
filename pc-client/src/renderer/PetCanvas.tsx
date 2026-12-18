@@ -34,7 +34,7 @@ import {
 } from "./animations";
 import {
   TAIL_PIVOT_NORM,
-  WALK_TAIL_PIVOT_NORM,
+  WALK_RIG_SOCKETS,
   getCowCatDeepSleepSprite,
   getCowCatDragSprite,
   getCowCatPeekSprite,
@@ -69,6 +69,7 @@ export type PetBodyZone =
   | "eye_right"
   | "nose"
   | "mouth"
+  | "chin"
   | "belly"
   | "paws"
   | "hind_paws"
@@ -289,6 +290,7 @@ export function hitTestPetCharacter(
   frame: PetRenderFrame,
   dndMode = false,
   facingDir: -1 | 1 = 1,
+  isPerchPose = false,
 ): PetHitTestResult {
   const g = computePetGeometry(width, height);
   const { body } = frame;
@@ -359,8 +361,8 @@ export function hitTestPetCharacter(
 
   const inHeadRegion = inHeadBody || inEars || inAntenna;
 
-  // Extended Batcat sprite hit bounds (head, golden bell, curled tail, belly)
-  const spriteHalf = g.unit * 0.43;
+  // Extended sprite hit bounds (head, golden bell, curled tail, belly)
+  const spriteHalf = g.unit * (isPerchPose ? 0.47 : 0.43);
   const inSpriteBounds =
     Math.abs(lx) <= spriteHalf &&
     ly >= -spriteHalf * 0.96 &&
@@ -368,44 +370,81 @@ export function hitTestPetCharacter(
 
   let zone: PetBodyZone | null = null;
   if (inSpriteBounds || inHeadRegion || inCollar) {
-    const sittingSpriteSize = g.unit * 0.8;
-    const snx = (lx * facingDir) / sittingSpriteSize + 0.5;
-    const sny = ly / sittingSpriteSize + 0.49;
+    if (isPerchPose) {
+      // Dedicated normalized coordinates matching perch.webp (drawn at 0.92 * g.unit)
+      const perchSpriteSize = g.unit * 0.92;
+      const pnx = (lx * facingDir) / perchSpriteSize + 0.5;
+      const pny = ly / perchSpriteSize + 0.49;
 
-    if (
-      Math.abs(lx) <= g.unit * 0.11 &&
-      ly >= g.unit * 0.02 &&
-      ly <= g.unit * 0.16
-    ) {
-      zone = "bell";
-    } else if (lx * facingDir >= g.unit * 0.17 && ly >= g.unit * 0.05) {
-      zone = "tail";
-    } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.13) {
-      zone = "paws";
-    } else if (ly >= g.unit * 0.22 && Math.abs(lx) <= g.unit * 0.28) {
-      zone = "hind_paws";
-    } else if (ly >= g.unit * 0.11) {
-      zone = "belly";
-    } else if (
-      ly <= -g.unit * 0.18 &&
-      Math.abs(lx) >= g.unit * 0.09 &&
-      Math.abs(lx) <= spriteHalf * 0.94
-    ) {
-      zone = "ears";
-    } else if (Math.hypot((snx - 0.355) / 0.085, (sny - 0.365) / 0.075) <= 1.0) {
-      zone = "eye_left";
-    } else if (Math.hypot((snx - 0.598) / 0.085, (sny - 0.365) / 0.075) <= 1.0) {
-      zone = "eye_right";
-    } else if (Math.hypot((snx - 0.478) / 0.052, (sny - 0.425) / 0.045) <= 1.0) {
-      zone = "nose";
-    } else if (
-      Math.abs(snx - 0.478) <= 0.135 &&
-      sny >= 0.445 &&
-      sny <= 0.525
-    ) {
-      zone = "mouth";
+      if (pnx >= 0.63 && pnx <= 0.78 && pny >= 0.72 && pny <= 0.82) {
+        zone = "hind_paws";
+      } else if ((pnx >= 0.76 && pny >= 0.64) || (pnx >= 0.67 && pny >= 0.80)) {
+        zone = "tail";
+      } else if (pnx >= 0.14 && pnx <= 0.54 && pny >= 0.72) {
+        zone = "paws";
+      } else if (pnx >= 0.22 && pnx <= 0.46 && pny >= 0.60 && pny <= 0.71) {
+        zone = "bell";
+      } else if (pnx >= 0.24 && pnx <= 0.44 && pny >= 0.53 && pny < 0.60) {
+        zone = "chin";
+      } else if (pnx >= 0.56 && pny >= 0.48) {
+        zone = "belly";
+      } else if (
+        pny >= 0.14 &&
+        pny <= 0.34 &&
+        ((pnx >= 0.10 && pnx <= 0.25) || (pnx >= 0.43 && pnx <= 0.57))
+      ) {
+        zone = "ears";
+      } else if (Math.hypot((pnx - 0.245) / 0.08, (pny - 0.435) / 0.075) <= 1.0) {
+        zone = "eye_left";
+      } else if (Math.hypot((pnx - 0.435) / 0.08, (pny - 0.435) / 0.075) <= 1.0) {
+        zone = "eye_right";
+      } else if (Math.hypot((pnx - 0.335) / 0.05, (pny - 0.485) / 0.045) <= 1.0) {
+        zone = "nose";
+      } else if (
+        (pny >= 0.45 && pny <= 0.56 && ((pnx >= 0.04 && pnx <= 0.24) || (pnx >= 0.44 && pnx <= 0.61))) ||
+        (Math.abs(pnx - 0.335) <= 0.09 && pny >= 0.49 && pny < 0.53)
+      ) {
+        zone = "mouth";
+      } else {
+        zone = "head";
+      }
     } else {
-      zone = "head";
+      const sittingSpriteSize = g.unit * 0.8;
+      const snx = (lx * facingDir) / sittingSpriteSize + 0.5;
+      const sny = ly / sittingSpriteSize + 0.49;
+
+      if (snx >= 0.36 && snx <= 0.62 && sny >= 0.59 && sny <= 0.69) {
+        zone = "bell";
+      } else if (snx >= 0.37 && snx <= 0.60 && sny >= 0.51 && sny < 0.59) {
+        zone = "chin";
+      } else if (lx * facingDir >= g.unit * 0.17 && ly >= g.unit * 0.05) {
+        zone = "tail";
+      } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.13) {
+        zone = "paws";
+      } else if (ly >= g.unit * 0.22 && Math.abs(lx) <= g.unit * 0.28) {
+        zone = "hind_paws";
+      } else if (ly >= g.unit * 0.11) {
+        zone = "belly";
+      } else if (
+        ly <= -g.unit * 0.18 &&
+        Math.abs(lx) >= g.unit * 0.09 &&
+        Math.abs(lx) <= spriteHalf * 0.94
+      ) {
+        zone = "ears";
+      } else if (Math.hypot((snx - 0.355) / 0.085, (sny - 0.365) / 0.075) <= 1.0) {
+        zone = "eye_left";
+      } else if (Math.hypot((snx - 0.598) / 0.085, (sny - 0.365) / 0.075) <= 1.0) {
+        zone = "eye_right";
+      } else if (Math.hypot((snx - 0.478) / 0.052, (sny - 0.425) / 0.045) <= 1.0) {
+        zone = "nose";
+      } else if (
+        (sny >= 0.42 && sny <= 0.52 && ((snx >= 0.14 && snx <= 0.37) || (snx >= 0.60 && snx <= 0.84))) ||
+        (Math.abs(snx - 0.478) <= 0.105 && sny >= 0.445 && sny < 0.51)
+      ) {
+        zone = "mouth";
+      } else {
+        zone = "head";
+      }
     }
   }
 
@@ -995,30 +1034,31 @@ export interface QuadrupedWalkRigPose {
   bodyPitchRad: number;
 }
 
-function solveLegPose(theta: number): QuadrupedLegPose {
+function solveLegPose(theta: number, maxSwingRad: number): QuadrupedLegPose {
   // Swing forward while cos(theta) > 0 (airborne), sweep backward while cos(theta) <= 0 (planted)
   const airSwing = Math.max(0, Math.cos(theta));
   return {
-    angleRad: -Math.sin(theta) * 0.42,
-    liftNorm: airSwing * 0.032,
-    pawCurlRad: airSwing * 0.24,
+    angleRad: -Math.sin(theta) * maxSwingRad,
+    liftNorm: airSwing * 0.036,
+    pawCurlRad: airSwing * 0.2,
   };
 }
 
 /**
  * Pure 4-beat feline lateral-sequence quadruped walk kinematics.
  * All 4 legs share the exact same stride frequency (`phaseRad`), with exact 180°
- * left/right alternation and a natural ~67.5% feline phase lag between front and hind pairs.
+ * left/right alternation and the authentic real-feline ~67.5% lateral phase lag
+ * (`RH -> RF -> LH -> LF`) so the hind paw lands right where the front paw lifts.
  */
 export function computeQuadrupedWalkRig(phaseRad: number): QuadrupedWalkRigPose {
   return {
-    nearFront: solveLegPose(phaseRad),
-    farFront: solveLegPose(phaseRad + Math.PI),
-    nearHind: solveLegPose(phaseRad + Math.PI * 1.35),
-    farHind: solveLegPose(phaseRad + Math.PI * 0.35),
-    tailAngleRad: Math.sin(phaseRad) * 0.14,
-    bodyBobPx: -Math.abs(Math.sin(phaseRad)) * 2.0,
-    bodyPitchRad: Math.sin(phaseRad) * 0.018,
+    nearFront: solveLegPose(phaseRad, 0.27),
+    farFront: solveLegPose(phaseRad + Math.PI, 0.27),
+    nearHind: solveLegPose(phaseRad + Math.PI * 1.35, 0.22),
+    farHind: solveLegPose(phaseRad + Math.PI * 0.35, 0.22),
+    tailAngleRad: Math.sin(phaseRad * 2 + 0.5) * 0.12,
+    bodyBobPx: -Math.abs(Math.sin(phaseRad)) * 1.8,
+    bodyPitchRad: Math.sin(phaseRad) * 0.015,
   };
 }
 
@@ -1028,45 +1068,21 @@ function drawPaintedCatLeg(
   hipX: number,
   hipY: number,
   legH: number,
+  pivotU: number,
+  pivotV: number,
   pose: QuadrupedLegPose,
-  isFar: boolean,
   spriteSize: number,
-  showLaceCuff = false,
 ): void {
   const aspect =
     legImg.naturalWidth > 0 && legImg.naturalHeight > 0
       ? legImg.naturalWidth / legImg.naturalHeight
-      : 61 / 144;
+      : 83 / 144;
   const legW = legH * aspect;
 
   ctx.save();
   ctx.translate(hipX, hipY - pose.liftNorm * spriteSize);
   ctx.rotate(pose.angleRad);
-  // Pivot at the upper rounded hip/shoulder joint (48% X, 18% Y of the painted limb sprite)
-  ctx.drawImage(legImg, -legW * 0.48, -legH * 0.18, legW, legH);
-
-  // Dainty Victorian cream lace + antique-gold pearl wrist cuff for NOVA Lady front legs
-  if (showLaceCuff) {
-    const cuffY = legH * 0.44;
-    const cuffRx = legW * 0.34;
-    const cuffRy = Math.max(2.2, legW * 0.14);
-    ctx.fillStyle = isFar ? "#e6d8be" : "#f7ecd7";
-    ctx.strokeStyle = "#5c4033";
-    ctx.lineWidth = Math.max(0.85, spriteSize * 0.0065);
-    ctx.beginPath();
-    ctx.ellipse(legW * 0.02, cuffY, cuffRx, cuffRy, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    const pearlR = Math.max(1.0, cuffRy * 0.36);
-    ctx.fillStyle = isFar ? "#c9a45c" : "#ebd08b";
-    for (const px of [-cuffRx * 0.48, legW * 0.02, cuffRx * 0.52]) {
-      ctx.beginPath();
-      ctx.arc(px, cuffY, pearlR, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
+  ctx.drawImage(legImg, -legW * pivotU, -legH * pivotV, legW, legH);
   ctx.restore();
 }
 
@@ -1119,8 +1135,11 @@ function drawPetFrame(
     walkRig: {
       body: HTMLImageElement;
       tail: HTMLImageElement;
-      legNear: HTMLImageElement;
-      legFar: HTMLImageElement;
+      legFrontNear: HTMLImageElement;
+      legFrontFar: HTMLImageElement;
+      legHindNear: HTMLImageElement;
+      legHindFar: HTMLImageElement;
+      nearFrontOverBody: boolean;
     } | null;
     spriteBlendAlpha: number;
     ripples: readonly PatRipple[];
@@ -1330,77 +1349,108 @@ function drawPetFrame(
     ctx.shadowOffsetY = 4;
 
     if (options.walkRig && walkRigPose) {
-      const legH = spriteSize * 0.272;
+      const walkDrawY = drawY - spriteSize * 0.055;
+      const legSpec = WALK_RIG_SOCKETS.legs;
+      const tailSpec = WALK_RIG_SOCKETS.tailRoot;
+      const frontLegH = spriteSize * legSpec.frontHeightScale;
+      const hindLegH = spriteSize * legSpec.hindHeightScale;
 
-      // Layer 1: Articulated side-view walking tail behind rump
-      const tailPivotX = drawX + spriteSize * WALK_TAIL_PIVOT_NORM.x;
-      const tailPivotY = drawY + spriteSize * WALK_TAIL_PIVOT_NORM.y;
+      // Layer 1: Hand-painted impasto side-view walking tail anchored at top-back of rump
+      const tailImg = options.walkRig.tail;
+      const tailAspect =
+        tailImg.naturalWidth > 0 && tailImg.naturalHeight > 0
+          ? tailImg.naturalWidth / tailImg.naturalHeight
+          : 72 / 144;
+      const tailH = spriteSize * tailSpec.heightScale;
+      const tailW = tailH * tailAspect;
+      const tailPivotX = drawX + spriteSize * tailSpec.x;
+      const tailPivotY = walkDrawY + spriteSize * tailSpec.y;
       ctx.save();
       ctx.translate(tailPivotX, tailPivotY);
       ctx.rotate(walkRigPose.tailAngleRad);
       ctx.drawImage(
-        options.walkRig.tail,
-        drawX - tailPivotX,
-        drawY - tailPivotY,
-        spriteSize,
-        spriteSize,
+        tailImg,
+        -tailW * tailSpec.pivotU,
+        -tailH * tailSpec.pivotV,
+        tailW,
+        tailH,
       );
       ctx.restore();
 
-      // Layer 2: All 4 hand-painted impasto legs attached at the pixel-measured
-      // hind haunch (0.168/0.232) and front shoulder (0.458/0.522) joints behind walk_body
+      // Layer 2: Far-side legs tucked naturally behind the belly and white chest
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       drawPaintedCatLeg(
         ctx,
-        options.walkRig.legFar,
-        drawX + spriteSize * 0.232,
-        drawY + spriteSize * 0.715,
-        legH * 0.95,
+        options.walkRig.legHindFar,
+        drawX + spriteSize * legSpec.farHind.x,
+        walkDrawY + spriteSize * legSpec.farHind.y,
+        hindLegH * legSpec.farScale,
+        legSpec.hindPivotU,
+        legSpec.hindPivotV,
         walkRigPose.farHind,
-        true,
         spriteSize,
-        false,
       );
       drawPaintedCatLeg(
         ctx,
-        options.walkRig.legFar,
-        drawX + spriteSize * 0.522,
-        drawY + spriteSize * 0.715,
-        legH * 0.95,
+        options.walkRig.legFrontFar,
+        drawX + spriteSize * legSpec.farFront.x,
+        walkDrawY + spriteSize * legSpec.farFront.y,
+        frontLegH * legSpec.farScale,
+        legSpec.frontPivotU,
+        legSpec.frontPivotV,
         walkRigPose.farFront,
-        true,
         spriteSize,
-        options.showLadyPawCuffs,
-      );
-      drawPaintedCatLeg(
-        ctx,
-        options.walkRig.legNear,
-        drawX + spriteSize * 0.168,
-        drawY + spriteSize * 0.72,
-        legH,
-        walkRigPose.nearHind,
-        false,
-        spriteSize,
-        false,
-      );
-      drawPaintedCatLeg(
-        ctx,
-        options.walkRig.legNear,
-        drawX + spriteSize * 0.458,
-        drawY + spriteSize * 0.72,
-        legH,
-        walkRigPose.nearFront,
-        false,
-        spriteSize,
-        options.showLadyPawCuffs,
       );
 
-      // Layer 3: Crisp side-view head, outfit waistcoat/capelet & torso draping naturally over leg joints
+      // When wearing Gentleman's waistcoat or Lady's capelet, draw near front leg behind the garment hem
+      if (!options.walkRig.nearFrontOverBody) {
+        drawPaintedCatLeg(
+          ctx,
+          options.walkRig.legFrontNear,
+          drawX + spriteSize * legSpec.nearFront.x,
+          walkDrawY + spriteSize * legSpec.nearFront.y,
+          frontLegH,
+          legSpec.frontPivotU,
+          legSpec.frontPivotV,
+          walkRigPose.nearFront,
+          spriteSize,
+        );
+      }
+
+      // Layer 3: Crisp side-view head, outfit waistcoat/capelet & torso
       ctx.shadowColor = "rgba(15, 23, 42, 0.22)";
       ctx.shadowBlur = 9;
       ctx.shadowOffsetY = 3;
-      ctx.drawImage(options.walkRig.body, drawX, drawY, spriteSize, spriteSize);
+      ctx.drawImage(options.walkRig.body, drawX, walkDrawY, spriteSize, spriteSize);
+
+      // Layer 4: Seamless alpha-feathered near legs blending directly over dark flank fur
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      drawPaintedCatLeg(
+        ctx,
+        options.walkRig.legHindNear,
+        drawX + spriteSize * legSpec.nearHind.x,
+        walkDrawY + spriteSize * legSpec.nearHind.y,
+        hindLegH,
+        legSpec.hindPivotU,
+        legSpec.hindPivotV,
+        walkRigPose.nearHind,
+        spriteSize,
+      );
+      if (options.walkRig.nearFrontOverBody) {
+        drawPaintedCatLeg(
+          ctx,
+          options.walkRig.legFrontNear,
+          drawX + spriteSize * legSpec.nearFront.x,
+          walkDrawY + spriteSize * legSpec.nearFront.y,
+          frontLegH,
+          legSpec.frontPivotU,
+          legSpec.frontPivotV,
+          walkRigPose.nearFront,
+          spriteSize,
+        );
+      }
     } else if (sprite) {
       // Layer 1: Independent animated tail pivoted at the hip root behind the body
       if (options.tailSprite) {
@@ -1460,6 +1510,66 @@ function drawPetFrame(
           ctx.globalAlpha = nextAlpha;
           ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
         }
+      } else if (
+        options.costumeMode === "perch" &&
+        options.tailFlickSec > 0.01 &&
+        isDrawable(sprite)
+      ) {
+        // Two-pass clipped perched tail wag: keep body steady while physically swishing
+        // the curled tail around the rump root (0.87, 0.70) across all 3 outfits
+        const tracePerchTailPoly = () => {
+          ctx.moveTo(drawX + spriteSize * 0.86, drawY + spriteSize * 0.65);
+          ctx.lineTo(drawX + spriteSize * 0.99, drawY + spriteSize * 0.65);
+          ctx.lineTo(drawX + spriteSize * 0.99, drawY + spriteSize * 0.99);
+          ctx.lineTo(drawX + spriteSize * 0.66, drawY + spriteSize * 0.97);
+          ctx.lineTo(drawX + spriteSize * 0.66, drawY + spriteSize * 0.81);
+          ctx.lineTo(drawX + spriteSize * 0.82, drawY + spriteSize * 0.75);
+          ctx.closePath();
+        };
+
+        // Pass 1: Perched body without the tail region (evenodd exclusion)
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(drawX - 4, drawY - 4, spriteSize + 8, spriteSize + 8);
+        tracePerchTailPoly();
+        ctx.clip("evenodd");
+        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        ctx.restore();
+
+        // Pass 2: Curled tail swishing briskly around the rump tail-root
+        const tailPivotX = drawX + spriteSize * 0.87;
+        const tailPivotY = drawY + spriteSize * 0.7;
+        const swishRad = perchTailWave * 0.36;
+        ctx.save();
+        ctx.translate(tailPivotX, tailPivotY);
+        ctx.rotate(swishRad);
+        ctx.translate(-tailPivotX, -tailPivotY);
+        ctx.beginPath();
+        tracePerchTailPoly();
+        ctx.clip();
+        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        ctx.restore();
+
+        // Delicate antique-gold motion arc beside the swishing tail tip
+        const arcAlpha = clamp(perchTailEnv * 0.85, 0, 0.85);
+        if (arcAlpha > 0.05) {
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.strokeStyle = `rgba(243, 213, 128, ${arcAlpha.toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.arc(
+            drawX + spriteSize * 0.72,
+            drawY + spriteSize * 0.88,
+            8.5,
+            Math.PI * 0.55,
+            Math.PI * 1.08,
+          );
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (isDrawable(sprite)) {
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
       }
@@ -1481,8 +1591,20 @@ function drawPetFrame(
     if (bellSparkle > 0.08) {
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      const bellX = drawX + spriteSize * (options.isWalking && !options.tailSprite ? 0.695 : 0.5);
-      const bellY = drawY + spriteSize * (options.isWalking && !options.tailSprite ? 0.675 : 0.625);
+      const bellNormX =
+        options.costumeMode === "perch"
+          ? 0.34
+          : options.isWalking && !options.tailSprite
+            ? 0.695
+            : 0.5;
+      const bellNormY =
+        options.costumeMode === "perch"
+          ? 0.655
+          : options.isWalking && !options.tailSprite
+            ? 0.675
+            : 0.625;
+      const bellX = drawX + spriteSize * bellNormX;
+      const bellY = drawY + spriteSize * bellNormY;
       ctx.fillStyle = `rgba(255, 251, 235, ${clamp(bellSparkle * 0.85, 0, 0.9).toFixed(3)})`;
       drawFourPointStar(ctx, bellX + 1.5, bellY - 1.5, 4.2 * bellSparkle, 1.3 * bellSparkle);
     }
@@ -1493,12 +1615,14 @@ function drawPetFrame(
       ctx.shadowOffsetY = 0;
       const earAlpha = clamp(earFlutterEnv * 0.92, 0, 0.92);
       const flutterSpread = Math.abs(earFlapWave) * 5.2;
-      const earArcY = drawY + spriteSize * 0.21 - flutterSpread * 0.55;
+      const isPerchEars = options.costumeMode === "perch";
+      const earArcY = drawY + spriteSize * (isPerchEars ? 0.23 : 0.21) - flutterSpread * 0.55;
       ctx.strokeStyle = `rgba(243, 213, 128, ${earAlpha.toFixed(3)})`;
       ctx.lineWidth = 1.65;
       ctx.lineCap = "round";
       for (const side of [-1, 1] as const) {
-        const baseX = drawX + spriteSize * (side < 0 ? 0.21 : 0.79) + side * flutterSpread;
+        const earNormX = isPerchEars ? (side < 0 ? 0.16 : 0.52) : side < 0 ? 0.21 : 0.79;
+        const baseX = drawX + spriteSize * earNormX + side * flutterSpread;
         // Inner & outer delicate motion arcs flanking the ear tips
         ctx.beginPath();
         ctx.arc(
@@ -1634,13 +1758,16 @@ function drawPetFrame(
         }
         ctx.restore();
       }
+    }
 
-      // 4) Animated whisker twitch ("胡子动") when clicking the mouth/muzzle
+    // Layer 6b-3: Animated whisker twitch ("胡子动") in both sitting & perched poses
+    if (options.costumeMode === "sitting" || options.costumeMode === "perch") {
       const whiskerNorm = clamp(options.whiskerTwitchSec / 0.75, 0, 1);
       if (whiskerNorm > 0) {
         const wEnv = Math.sin((1 - whiskerNorm) * Math.PI);
         const wWave = Math.sin((1 - whiskerNorm) * Math.PI * 7.0) * wEnv;
-        const my = drawY + spriteSize * 0.445;
+        const isPerchWhiskers = options.costumeMode === "perch";
+        const my = drawY + spriteSize * (isPerchWhiskers ? 0.505 : 0.465);
         ctx.save();
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
@@ -1648,7 +1775,14 @@ function drawPetFrame(
         ctx.lineWidth = Math.max(1.35, spriteSize * 0.011);
         ctx.lineCap = "round";
         for (const side of [-1, 1] as const) {
-          const rootX = drawX + spriteSize * (side < 0 ? 0.28 : 0.68);
+          const rootNormX = isPerchWhiskers
+            ? side < 0
+              ? 0.19
+              : 0.48
+            : side < 0
+              ? 0.28
+              : 0.68;
+          const rootX = drawX + spriteSize * rootNormX;
           for (const row of [-1, 0, 1] as const) {
             const baseAngle = row * 0.18 + wWave * (0.14 + row * 0.03) * side;
             const len = spriteSize * (row === 0 ? 0.15 : 0.13);
@@ -3003,6 +3137,21 @@ export function PetCanvas({
               ]
             : [{ symbol: "♥", color: "#fb7185", size: 15 }],
         );
+      } else if (zone === "chin") {
+        spawnParticles(
+          x,
+          y - 6,
+          isDoubleTap
+            ? [
+                { symbol: "♥", color: "#fb7185", size: 16 },
+                { symbol: "♥", color: "#f9a8d4", size: 14 },
+                { symbol: "✦", color: "#f3d580", size: 13 },
+              ]
+            : [
+                { symbol: "♥", color: "#fb7185", size: 15 },
+                { symbol: "✦", color: "#f3d580", size: 12 },
+              ],
+        );
       } else if (zone === "ears") {
         spawnParticles(x, y - 8, [
           { symbol: "✦", color: "#f3d580", size: 15 },
@@ -3037,7 +3186,17 @@ export function PetCanvas({
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
+      const hit = hitTestPetCharacter(
+        x,
+        y,
+        width,
+        height,
+        frame,
+        dndMode,
+        renderOptsRef.current.facingDir,
+        renderOptsRef.current.isPerched ||
+          renderOptsRef.current.edgePeek?.side === "bottom",
+      );
 
       updateHoverState(hit.overCharacter);
 
@@ -3110,7 +3269,17 @@ export function PetCanvas({
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
+      const hit = hitTestPetCharacter(
+        x,
+        y,
+        width,
+        height,
+        frame,
+        dndMode,
+        renderOptsRef.current.facingDir,
+        renderOptsRef.current.isPerched ||
+          renderOptsRef.current.edgePeek?.side === "bottom",
+      );
 
       updateHoverState(hit.overCharacter);
       if (!hit.overCharacter) {
@@ -3141,7 +3310,17 @@ export function PetCanvas({
 
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
+      const hit = hitTestPetCharacter(
+        x,
+        y,
+        width,
+        height,
+        frame,
+        dndMode,
+        renderOptsRef.current.facingDir,
+        renderOptsRef.current.isPerched ||
+          renderOptsRef.current.edgePeek?.side === "bottom",
+      );
       updateHoverState(hit.overCharacter);
 
       const zone = active.zone ?? hit.zone;
@@ -3151,6 +3330,13 @@ export function PetCanvas({
         const isDoubleTap = now - lastHeadTapMsRef.current <= 340;
         lastHeadTapMsRef.current = isDoubleTap ? 0 : now;
         emitPatRipple(x, y);
+        if (renderOptsRef.current.sleepStage === "deep") {
+          spawnParticles(x, y - 8, [
+            { symbol: "💤", color: "#f3d580", size: 15 },
+          ]);
+          onTouchZone?.(zone, isDoubleTap);
+          return;
+        }
         emitZoneReactionParticles(zone, x, y, isDoubleTap);
         if (zone === "ears") {
           earFlutterRef.current = 0.78;
@@ -3221,7 +3407,17 @@ export function PetCanvas({
       }
       const { x, y } = getLocalCoords(event.clientX, event.clientY);
       const frame = controller.getCurrentFrame();
-      const hit = hitTestPetCharacter(x, y, width, height, frame, dndMode, renderOptsRef.current.facingDir);
+      const hit = hitTestPetCharacter(
+        x,
+        y,
+        width,
+        height,
+        frame,
+        dndMode,
+        renderOptsRef.current.facingDir,
+        renderOptsRef.current.isPerched ||
+          renderOptsRef.current.edgePeek?.side === "bottom",
+      );
       if (hit.zone) {
         emitPatRipple(x, y);
         emitZoneReactionParticles(hit.zone, x, y, false);

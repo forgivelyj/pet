@@ -27,8 +27,10 @@ import tailUrl from "../assets/pet/tail.webp";
 import tailLadyUrl from "../assets/pet/tail_lady.webp";
 import walkBodyUrl from "../assets/pet/walk_body.webp";
 import walkTailUrl from "../assets/pet/walk_tail.webp";
-import walkLegNearUrl from "../assets/pet/walk_leg_near.webp";
-import walkLegFarUrl from "../assets/pet/walk_leg_far.webp";
+import walkLegFrontNearUrl from "../assets/pet/walk_leg_front_near.webp";
+import walkLegFrontFarUrl from "../assets/pet/walk_leg_front_far.webp";
+import walkLegHindNearUrl from "../assets/pet/walk_leg_hind_near.webp";
+import walkLegHindFarUrl from "../assets/pet/walk_leg_hind_far.webp";
 import perchUrl from "../assets/pet/perch.webp";
 import sleepCurlUrl from "../assets/pet/sleep_curl.webp";
 import sleepLoafUrl from "../assets/pet/sleep_loaf.webp";
@@ -182,10 +184,43 @@ export const TAIL_PIVOT_NORM = {
   y: 326 / 384,
 } as const;
 
-/** Normalized pivot point of the side-view walking tail root inside the square canvas. */
+/** Normalized pivot point of the side-view walking tail root on the top-back of the rump. */
 export const WALK_TAIL_PIVOT_NORM = {
-  x: 96 / 384,
-  y: 232 / 384,
+  x: 0.145,
+  y: 0.585,
+} as const;
+
+/**
+ * Canonical normalized bone & accessory socket table for the standard side-view
+ * walking rig (extracted from reference feline walking anatomy; shared across
+ * Classic, NOVA outfits, and future DLC coats/accessories).
+ */
+export const WALK_RIG_SOCKETS = {
+  tailRoot: {
+    x: WALK_TAIL_PIVOT_NORM.x,
+    y: WALK_TAIL_PIVOT_NORM.y,
+    heightScale: 0.44,
+    pivotU: 0.78,
+    pivotV: 0.88,
+  },
+  legs: {
+    frontHeightScale: 0.316,
+    hindHeightScale: 0.318,
+    farScale: 0.94,
+    frontPivotU: 0.45,
+    frontPivotV: 0.18,
+    hindPivotU: 0.56,
+    hindPivotV: 0.2,
+    farHind: { x: 0.25, y: 0.735 },
+    farFront: { x: 0.545, y: 0.73 },
+    nearHind: { x: 0.168, y: 0.735 },
+    nearFront: { x: 0.475, y: 0.73 },
+  },
+  accessories: {
+    headTop: { x: 0.56, y: 0.16 },
+    neckFront: { x: 0.55, y: 0.63 },
+    backProp: { x: 0.28, y: 0.54 },
+  },
 } as const;
 
 /** Normalized polygon masking out the static tail from sitting sprites. */
@@ -294,8 +329,11 @@ export function getCowCatWalkRigSprites(
 ): {
   body: HTMLImageElement;
   tail: HTMLImageElement;
-  legNear: HTMLImageElement;
-  legFar: HTMLImageElement;
+  legFrontNear: HTMLImageElement;
+  legFrontFar: HTMLImageElement;
+  legHindNear: HTMLImageElement;
+  legHindFar: HTMLImageElement;
+  nearFrontOverBody: boolean;
 } | null {
   evictInactiveOutfits(outfit);
   const bodyUrl =
@@ -304,19 +342,28 @@ export function getCowCatWalkRigSprites(
       : NATIVE_OUTFIT_URLS[outfit].walkBody;
   const bodyImg = ensureLazyImg(bodyUrl, outfit);
   const tailImg = ensureLazyImg(COW_CAT_WALK_TAIL_URL, "shared");
-  const legNearImg = ensureLazyImg(walkLegNearUrl, "shared");
-  const legFarImg = ensureLazyImg(walkLegFarUrl, "shared");
+  const legFrontNearImg = ensureLazyImg(walkLegFrontNearUrl, "shared");
+  const legFrontFarImg = ensureLazyImg(walkLegFrontFarUrl, "shared");
+  const legHindNearImg = ensureLazyImg(walkLegHindNearUrl, "shared");
+  const legHindFarImg = ensureLazyImg(walkLegHindFarUrl, "shared");
   if (
     isSpriteReady(bodyImg) &&
     isSpriteReady(tailImg) &&
-    isSpriteReady(legNearImg) &&
-    isSpriteReady(legFarImg)
+    isSpriteReady(legFrontNearImg) &&
+    isSpriteReady(legFrontFarImg) &&
+    isSpriteReady(legHindNearImg) &&
+    isSpriteReady(legHindFarImg)
   ) {
     return {
       body: bodyImg,
       tail: tailImg,
-      legNear: legNearImg,
-      legFar: legFarImg,
+      legFrontNear: legFrontNearImg,
+      legFrontFar: legFrontFarImg,
+      legHindNear: legHindNearImg,
+      legHindFar: legHindFarImg,
+      // Both Gentleman waistcoat & Lady emerald capelet drape over the front shoulder;
+      // Classic bare fur blends seamlessly on top of the dark flank
+      nearFrontOverBody: outfit === "classic",
     };
   }
   return null;
