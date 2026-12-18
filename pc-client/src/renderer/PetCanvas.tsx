@@ -39,6 +39,7 @@ import {
   getCowCatDragSprite,
   getCowCatPeekSprite,
   getCowCatPerchSprite,
+  getCowCatSleepTransitionSprite,
   getCowCatSprite,
   getCowCatTailSprite,
   getCowCatWalkRigSprites,
@@ -70,6 +71,7 @@ export type PetBodyZone =
   | "nose"
   | "mouth"
   | "chin"
+  | "chest"
   | "belly"
   | "paws"
   | "hind_paws"
@@ -384,8 +386,10 @@ export function hitTestPetCharacter(
         zone = "tail";
       } else if (pnx >= 0.14 && pnx <= 0.54 && pny >= 0.72) {
         zone = "paws";
-      } else if (pnx >= 0.22 && pnx <= 0.46 && pny >= 0.60 && pny <= 0.71) {
+      } else if (pnx >= 0.28 && pnx <= 0.39 && pny >= 0.60 && pny <= 0.70) {
         zone = "bell";
+      } else if (pnx >= 0.18 && pnx <= 0.48 && pny >= 0.60 && pny <= 0.71) {
+        zone = "chest";
       } else if (pnx >= 0.24 && pnx <= 0.44 && pny >= 0.53 && pny < 0.60) {
         zone = "chin";
       } else if (pnx >= 0.56 && pny >= 0.48) {
@@ -416,8 +420,10 @@ export function hitTestPetCharacter(
       const snx = (lx * facingDir) / sittingSpriteSize + 0.5;
       const sny = ly / sittingSpriteSize + 0.49;
 
-      if (snx >= 0.36 && snx <= 0.62 && sny >= 0.59 && sny <= 0.69) {
+      if (snx >= 0.43 && snx <= 0.53 && sny >= 0.59 && sny <= 0.69) {
         zone = "bell";
+      } else if (snx >= 0.29 && snx <= 0.67 && sny >= 0.59 && sny <= 0.72) {
+        zone = "chest";
       } else if (snx >= 0.37 && snx <= 0.60 && sny >= 0.51 && sny < 0.59) {
         zone = "chin";
       } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.125) {
@@ -969,12 +975,12 @@ function drawDndBadge(ctx: CanvasRenderingContext2D, g: PetGeometry): void {
   ctx.fillStyle = "#e6c26e";
   ctx.fill();
 
-  // Micro "DND" label in warm champagne gold
+  // Micro "勿扰" label in warm champagne gold
   ctx.fillStyle = "#f3d580";
-  ctx.font = `700 ${Math.max(8, Math.round(g.dndH * 0.46))}px "Georgia", Inter, serif`;
+  ctx.font = `600 ${Math.max(8, Math.round(g.dndH * 0.48))}px "PingFang SC", "Microsoft YaHei", sans-serif`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText("DND", moonX + moonR + 3.5, g.dndCenterY + 0.5);
+  ctx.fillText("勿扰", moonX + moonR + 3.2, g.dndCenterY + 0.5);
   ctx.restore();
 }
 
@@ -1155,11 +1161,13 @@ function drawPetFrame(
     hindJumpSec: number;
     headPatSec: number;
     chinPurrSec: number;
+    bellRingSec: number;
     winkSide: "left" | "right" | null;
     winkSec: number;
     noseScrunchSec: number;
     whiskerTwitchSec: number;
     drowsyEyelidProgress: number;
+    isClosingEyes?: boolean;
     undressShimmerSec: number;
     wakeStretchSec: number;
     settleProgress: number;
@@ -1316,22 +1324,15 @@ function drawPetFrame(
         Math.sin((1 - undressNorm) * Math.PI) *
         0.07
       : 0;
-  const wakeNorm = clamp(options.wakeStretchSec / 1.05, 0, 1);
-  const wakeArc = wakeNorm > 0 ? Math.sin((1 - wakeNorm) * Math.PI) : 0;
-  const wakeStretchScaleX = 1 - wakeArc * 0.04;
-  const wakeStretchScaleY = 1 + wakeArc * 0.075;
+  // Hand-painted sleep_settle.webp & wake_stretch.webp handle sleep/wake poses natively (no rubber squash/stretch)
+  const wakeStretchScaleX = 1;
+  const wakeStretchScaleY = 1;
+  const settleOffsetY = 0;
+  const settleScaleX = 1;
+  const settleScaleY = 1;
+  const settleTiltRad = 0;
 
-  // Stage-2 pre-sleep crouch-and-tuck ("坐姿缓缓蹲低蜷缩准备团睡")
-  const settleEased =
-    options.settleProgress > 0
-      ? options.settleProgress * options.settleProgress * (3 - 2 * options.settleProgress)
-      : 0;
-  const settleOffsetY = settleEased * 10.0;
-  const settleScaleX = 1 + settleEased * 0.06;
-  const settleScaleY = 1 - settleEased * 0.095;
-  const settleTiltRad = settleEased * 0.045;
-
-  // Smooth pose transition physics for sitting <-> perch & sitting -> deep_sleep
+  // Smooth pose transition physics for sitting <-> perch (sleep uses dedicated hand-painted frames)
   const pt = clamp(options.poseTransitionProgress, 0, 1);
   const ptPulse = pt > 0 && pt < 1 ? Math.sin(pt * Math.PI) : 0;
   const ptEaseOut = pt > 0 && pt < 1 ? 1 - Math.pow(1 - pt, 3) : 1;
@@ -1351,18 +1352,16 @@ function drawPetFrame(
     poseTransScaleX = 1 - ptPulse * 0.035;
     poseTransScaleY = 1 + ptPulse * 0.055;
     poseTransTiltRad = -ptPulse * 0.03;
-  } else if (options.poseTransitionKind === "to_deep_sleep" && pt < 1) {
-    // Cozy exhale sink into the curled / loaf sleeping cushion
-    poseTransOffsetY = (1 - ptEaseOut) * -4.0 + ptPulse * 2.5;
-    poseTransScaleX = 1 + ptPulse * 0.03;
-    poseTransScaleY = 1 - ptPulse * 0.035;
   }
 
-  // Dedicated ultra-calm lying ribcage breath in deep sleep (zero vertical floating bounce)
+  // Dedicated ultra-calm lying ribcage breath in deep sleep (zero vertical bounce, zero head tilt/wobble)
   const isDeepSleepMode = options.costumeMode === "deep_sleep";
-  const effectiveBodyScaleX = isDeepSleepMode ? 1 + body.breathWave * 0.006 : body.scaleX;
-  const effectiveBodyScaleY = isDeepSleepMode ? 1 + body.breathWave * 0.011 : body.scaleY;
+  const effectiveBodyScaleX = isDeepSleepMode ? 1 + body.breathWave * 0.004 : body.scaleX;
+  const effectiveBodyScaleY = isDeepSleepMode ? 1 + body.breathWave * 0.009 : body.scaleY;
+  const effectiveBodyOffsetX = isDeepSleepMode ? 0 : body.offsetX * g.bodyW;
   const effectiveBodyOffsetY = isDeepSleepMode ? 0 : body.offsetY * g.bodyH;
+  const effectiveBodyRotationRad = isDeepSleepMode ? 0 : body.rotationRad;
+  const effectiveIdleTiltRad = isDeepSleepMode ? 0 : options.idleTiltRad;
 
   // Anchor breathing scale near the paws (or belly cushion in deep sleep) so the cat stays grounded
   const finalScaleX =
@@ -1388,7 +1387,7 @@ function drawPetFrame(
 
   ctx.save();
   ctx.translate(
-    g.cx + body.offsetX * g.bodyW + pawShakeOffsetX + perchTailOffsetX,
+    g.cx + effectiveBodyOffsetX + pawShakeOffsetX + perchTailOffsetX,
     g.cy +
       effectiveBodyOffsetY +
       dragLiftY +
@@ -1401,9 +1400,9 @@ function drawPetFrame(
       poseTransOffsetY,
   );
   ctx.rotate(
-    body.rotationRad +
+    effectiveBodyRotationRad +
       dragSwayRad +
-      options.idleTiltRad +
+      effectiveIdleTiltRad +
       walkRollRad +
       earPerkTiltRad +
       pawShakeTiltRad +
@@ -1718,97 +1717,328 @@ function drawPetFrame(
         options.earFlutterSec > 0.01 &&
         isDrawable(sprite)
       ) {
-        // Isolated ear-only flutter: body & face remain steady while only the ears twitch
+        // Independent Left & Right ear-only twitch: the skull crown stays 100% locked solid
+        // while only each ear tip pivots outward/inward around its own ear base.
         const isPerchEars = options.costumeMode === "perch";
-        const earSplitY = drawY + spriteSize * (isPerchEars ? 0.33 : 0.295);
-        const pivotX = drawX + spriteSize * (isPerchEars ? 0.34 : 0.485);
+        const earDefs = isPerchEars
+          ? [
+              {
+                // Left ear (perch)
+                side: -1 as const,
+                pivotX: drawX + spriteSize * 0.195,
+                pivotY: drawY + spriteSize * 0.295,
+                poly: [
+                  [0.07, 0.12],
+                  [0.29, 0.12],
+                  [0.275, 0.245],
+                  [0.12, 0.355],
+                  [0.07, 0.355],
+                ] as const,
+              },
+              {
+                // Right ear (perch)
+                side: 1 as const,
+                pivotX: drawX + spriteSize * 0.485,
+                pivotY: drawY + spriteSize * 0.295,
+                poly: [
+                  [0.39, 0.12],
+                  [0.60, 0.12],
+                  [0.60, 0.355],
+                  [0.545, 0.355],
+                  [0.405, 0.245],
+                ] as const,
+              },
+            ]
+          : [
+              {
+                // Left ear (sitting)
+                side: -1 as const,
+                pivotX: drawX + spriteSize * 0.29,
+                pivotY: drawY + spriteSize * 0.235,
+                poly: [
+                  [0.15, 0.03],
+                  [0.395, 0.03],
+                  [0.38, 0.165],
+                  [0.225, 0.285],
+                  [0.15, 0.285],
+                ] as const,
+              },
+              {
+                // Right ear (sitting)
+                side: 1 as const,
+                pivotX: drawX + spriteSize * 0.665,
+                pivotY: drawY + spriteSize * 0.235,
+                poly: [
+                  [0.565, 0.03],
+                  [0.81, 0.03],
+                  [0.81, 0.285],
+                  [0.735, 0.285],
+                  [0.58, 0.165],
+                ] as const,
+              },
+            ];
 
-        // Pass 1: Face & body below ear base
+        const traceEarPoly = (poly: readonly (readonly [number, number])[]) => {
+          ctx.moveTo(drawX + spriteSize * poly[0][0], drawY + spriteSize * poly[0][1]);
+          for (let i = 1; i < poly.length; i += 1) {
+            ctx.lineTo(drawX + spriteSize * poly[i][0], drawY + spriteSize * poly[i][1]);
+          }
+          ctx.closePath();
+        };
+
+        // Pass 1: Entire head, skull crown, face & body (cutting out only the two ear-tip triangles)
         ctx.save();
         ctx.beginPath();
-        ctx.rect(drawX - 4, earSplitY, spriteSize + 8, drawY + spriteSize - earSplitY + 8);
-        ctx.clip();
+        ctx.rect(drawX - 4, drawY - 4, spriteSize + 8, spriteSize + 8);
+        for (const ear of earDefs) {
+          traceEarPoly(ear.poly);
+        }
+        ctx.clip("evenodd");
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
         ctx.restore();
 
-        // Pass 2: Brisk ear-only twitch above ear base
-        ctx.save();
-        ctx.translate(pivotX, earSplitY - Math.abs(earFlapWave) * 2.2);
-        ctx.rotate(earFlapWave * 0.075);
-        ctx.translate(-pivotX, -earSplitY);
-        ctx.beginPath();
-        ctx.rect(drawX - 4, drawY - 8, spriteSize + 8, earSplitY - drawY + 10);
-        ctx.clip();
-        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
-        ctx.restore();
+        // Pass 2: Independently twitch each ear around its own base pivot with zero skull seam
+        for (const ear of earDefs) {
+          const rot = ear.side * earFlapWave * 0.125;
+          const squeezeY = 1 - Math.abs(earFlapWave) * 0.06;
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          // Soft dark-fur root bridge behind the ear seam so rotation never reveals a hairline gap
+          ctx.fillStyle = "#2b2420";
+          ctx.beginPath();
+          ctx.ellipse(
+            ear.pivotX,
+            ear.pivotY + spriteSize * 0.012,
+            spriteSize * 0.065,
+            spriteSize * 0.028,
+            ear.side * 0.42,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+
+          ctx.translate(ear.pivotX, ear.pivotY);
+          ctx.rotate(rot);
+          ctx.scale(1, squeezeY);
+          ctx.translate(-ear.pivotX, -ear.pivotY);
+          ctx.beginPath();
+          traceEarPoly(ear.poly);
+          ctx.clip();
+          ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+          ctx.restore();
+        }
       } else if (
         (options.costumeMode === "sitting" || options.costumeMode === "perch") &&
         pawTuckEnv > 0.01 &&
         isDrawable(sprite)
       ) {
-        // Isolated front-paw tuck ("缩爪子"): pull front paws shyly upward & inward under the chest
+        // Natural cozy front-paw hide ("把前爪往后藏到胸毛下面"): no hard rectangular cutouts.
         const isPerchPaws = options.costumeMode === "perch";
-        const pawLeft = drawX + spriteSize * (isPerchPaws ? 0.14 : 0.34);
-        const pawRight = drawX + spriteSize * (isPerchPaws ? 0.54 : 0.65);
-        const pawTop = drawY + spriteSize * (isPerchPaws ? 0.72 : 0.75);
-        const pawBottom = drawY + spriteSize + 4;
-        const pawCx = (pawLeft + pawRight) * 0.5;
-        const pawPivotY = pawTop;
+        if (!isPerchPaws) {
+          // Sitting: softly trim only the lower protruding front toes as the paws tuck back under the chest
+          const pawBoxLeft = drawX + spriteSize * 0.355;
+          const pawBoxRight = drawX + spriteSize * 0.605;
+          const pawHideY = drawY + spriteSize * (0.96 - 0.095 * pawTuckEnv);
+          const pawCx = (pawBoxLeft + pawBoxRight) * 0.5;
+          const chestFoldY = drawY + spriteSize * 0.825;
 
-        // Pass 1: Body & face outside the front-paw box (completely steady)
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(drawX - 4, drawY - 4, spriteSize + 8, spriteSize + 8);
-        ctx.rect(pawRight, pawTop, -(pawRight - pawLeft), pawBottom - pawTop);
-        ctx.clip("evenodd");
-        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
-        ctx.restore();
+          // Pass 1: Cat body with protruding front toes softly recessed upward
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(drawX - 4, drawY - 4, spriteSize + 8, spriteSize + 8);
+          ctx.rect(
+            pawBoxRight,
+            pawHideY,
+            -(pawBoxRight - pawBoxLeft),
+            drawY + spriteSize + 6 - pawHideY,
+          );
+          ctx.clip("evenodd");
+          ctx.drawImage(sprite, drawX, drawY + pawTuckEnv * 1.6, spriteSize, spriteSize);
+          ctx.restore();
 
-        // Pass 2: Front paws tucked inward & upward under the chest/chin
-        ctx.save();
-        ctx.translate(pawCx, pawPivotY - spriteSize * 0.036 * pawTuckEnv);
-        ctx.scale(1 - 0.13 * pawTuckEnv, 1 - 0.16 * pawTuckEnv);
-        ctx.translate(-pawCx, -pawPivotY);
-        ctx.beginPath();
-        ctx.rect(pawLeft - 2, pawTop - 2, pawRight - pawLeft + 4, pawBottom - pawTop + 4);
-        ctx.clip();
-        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
-        ctx.restore();
+          // Pass 2: Softly tucked-in paw cushion + cozy warm-ivory chest-fur fold shadow
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          // Gentle recessed rounded fold under the chest where the front paws hide
+          const tuckGrad = ctx.createRadialGradient(
+            pawCx,
+            pawHideY - spriteSize * 0.015,
+            spriteSize * 0.02,
+            pawCx,
+            pawHideY,
+            spriteSize * 0.135,
+          );
+          tuckGrad.addColorStop(0, `rgba(244, 237, 224, ${(0.88 * pawTuckEnv).toFixed(3)})`);
+          tuckGrad.addColorStop(0.68, `rgba(218, 206, 190, ${(0.82 * pawTuckEnv).toFixed(3)})`);
+          tuckGrad.addColorStop(1, "rgba(218, 206, 190, 0)");
+          ctx.fillStyle = tuckGrad;
+          ctx.beginPath();
+          ctx.ellipse(
+            pawCx,
+            pawHideY - spriteSize * 0.012,
+            spriteSize * 0.125,
+            spriteSize * 0.042,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+
+          // Subtle espresso underside outline so the tucked chest silhouette stays crisp and hand-painted
+          ctx.strokeStyle = `rgba(48, 36, 30, ${(0.72 * pawTuckEnv).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.5, spriteSize * 0.012);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(pawBoxLeft + spriteSize * 0.012, pawHideY - spriteSize * 0.008);
+          ctx.quadraticCurveTo(
+            pawCx,
+            pawHideY + spriteSize * 0.022,
+            pawBoxRight - spriteSize * 0.012,
+            pawHideY - spriteSize * 0.008,
+          );
+          ctx.stroke();
+
+          // Tiny warm-ivory chest tuft hint overlapping the tuck crease
+          ctx.fillStyle = `rgba(250, 245, 236, ${(0.62 * pawTuckEnv).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(
+            pawCx,
+            chestFoldY + spriteSize * 0.018,
+            spriteSize * 0.075,
+            spriteSize * 0.028,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+          ctx.restore();
+        } else {
+          // Perch: gently curl the two dangling ledge paws upward/backward toward the chest
+          const pawLeft = drawX + spriteSize * 0.14;
+          const pawRight = drawX + spriteSize * 0.54;
+          const pawHideY = drawY + spriteSize * (0.96 - 0.11 * pawTuckEnv);
+          const pawCx = (pawLeft + pawRight) * 0.5;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(drawX - 4, drawY - 4, spriteSize + 8, spriteSize + 8);
+          ctx.rect(
+            pawRight,
+            pawHideY,
+            -(pawRight - pawLeft),
+            drawY + spriteSize + 6 - pawHideY,
+          );
+          ctx.clip("evenodd");
+          ctx.drawImage(sprite, drawX, drawY + pawTuckEnv * 1.4, spriteSize, spriteSize);
+          ctx.restore();
+
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.strokeStyle = `rgba(48, 36, 30, ${(0.68 * pawTuckEnv).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.5, spriteSize * 0.012);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(pawLeft + spriteSize * 0.05, pawHideY - spriteSize * 0.006);
+          ctx.quadraticCurveTo(
+            pawCx,
+            pawHideY + spriteSize * 0.018,
+            pawRight - spriteSize * 0.05,
+            pawHideY - spriteSize * 0.006,
+          );
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (isDrawable(sprite)) {
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
       }
     }
 
-    // Layer 6: Subtle specular glint on the golden collar bell (hidden if coat/capelet covers collar)
+    // Layer 6: Subtle specular glint + localized bell-ring jingle ("只动铃铛不动身子")
     const hasNeckwear = Boolean(
       options.costume &&
         options.costume.neckwear !== "none" &&
         options.costumeMode !== "deep_sleep",
     );
+    const bellRingNorm = clamp(options.bellRingSec / 0.75, 0, 1);
+    const bellRingEnv =
+      bellRingNorm > 0 ? Math.sin((1 - bellRingNorm) * Math.PI) : 0;
+    const bellRingWave =
+      bellRingNorm > 0
+        ? Math.sin((1 - bellRingNorm) * Math.PI * 8.0) * bellRingEnv
+        : 0;
+    const bellNormX =
+      options.costumeMode === "perch"
+        ? 0.335
+        : options.isWalking && !options.tailSprite
+          ? 0.695
+          : 0.48;
+    const bellNormY =
+      options.costumeMode === "perch"
+        ? 0.655
+        : options.isWalking && !options.tailSprite
+          ? 0.675
+          : 0.642;
+    const bellX = drawX + spriteSize * bellNormX;
+    const bellY = drawY + spriteSize * bellNormY;
+
+    if (
+      bellRingEnv > 0.02 &&
+      (options.costumeMode === "sitting" || options.costumeMode === "perch") &&
+      sprite &&
+      !(sprite instanceof HTMLImageElement && (!sprite.complete || sprite.naturalWidth <= 0))
+    ) {
+      // Gently swing only the tiny circular bell/collar-bow medallion around its top attachment ring
+      const bellR = spriteSize * 0.048;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.translate(bellX, bellY - bellR * 0.6);
+      ctx.rotate(bellRingWave * 0.28);
+      ctx.translate(-bellX, -(bellY - bellR * 0.6));
+      ctx.beginPath();
+      ctx.arc(bellX, bellY, bellR, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+      ctx.restore();
+
+      // Delicate antique-gold jingle ring arcs flanking the bell
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.strokeStyle = `rgba(243, 213, 128, ${(bellRingEnv * 0.92).toFixed(3)})`;
+      ctx.lineWidth = 1.45;
+      ctx.lineCap = "round";
+      const spread = Math.abs(bellRingWave) * 3.0;
+      for (const side of [-1, 1] as const) {
+        ctx.beginPath();
+        ctx.arc(
+          bellX + side * (bellR + 2.5 + spread),
+          bellY,
+          4.2,
+          side < 0 ? Math.PI * 0.68 : -Math.PI * 0.32,
+          side < 0 ? Math.PI * 1.32 : Math.PI * 0.32,
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     const bellSparkle =
       !hasNeckwear &&
-      (options.isWalking || frame.emotion === "happy" || frame.emotion === "listening")
-        ? 0.45 + 0.55 * Math.sin(frame.timeSec * 7.5)
+      (bellRingEnv > 0.04 ||
+        options.isWalking ||
+        frame.emotion === "happy" ||
+        frame.emotion === "listening")
+        ? Math.max(bellRingEnv * 1.15, 0.45 + 0.55 * Math.sin(frame.timeSec * 7.5))
         : !hasNeckwear
           ? Math.max(0, Math.sin(frame.timeSec * 1.4) - 0.85) * 4.5
           : 0;
     if (bellSparkle > 0.08) {
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      const bellNormX =
-        options.costumeMode === "perch"
-          ? 0.34
-          : options.isWalking && !options.tailSprite
-            ? 0.695
-            : 0.5;
-      const bellNormY =
-        options.costumeMode === "perch"
-          ? 0.655
-          : options.isWalking && !options.tailSprite
-            ? 0.675
-            : 0.625;
-      const bellX = drawX + spriteSize * bellNormX;
-      const bellY = drawY + spriteSize * bellNormY;
       ctx.fillStyle = `rgba(255, 251, 235, ${clamp(bellSparkle * 0.85, 0, 0.9).toFixed(3)})`;
       drawFourPointStar(ctx, bellX + 1.5, bellY - 1.5, 4.2 * bellSparkle, 1.3 * bellSparkle);
     }
@@ -1860,8 +2090,65 @@ function drawPetFrame(
       }
       ctx.restore();
     }
-    // Layer 6b-2: Facial micro-interactions (single-eye wink, nose scrunch)
+    // Layer 6b-2: Facial micro-interactions (single-eye wink, nose scrunch, drowsy pre-sleep yawn)
     if (options.costumeMode === "sitting") {
+      // 0) Pre-sleep drowsy yawn ("半眯眼、张嘴打哈欠 -> 闭眼、闭嘴") synced to the sleepy beat
+      if (
+        options.isClosingEyes &&
+        options.drowsyEyelidProgress >= 0.34 &&
+        options.drowsyEyelidProgress <= 0.72
+      ) {
+        const yawnPhase = clamp((options.drowsyEyelidProgress - 0.34) / 0.38, 0, 1);
+        const yawnOpen = Math.sin(yawnPhase * Math.PI);
+        if (yawnOpen > 0.05) {
+          const mx = drawX + spriteSize * 0.478;
+          const my = drawY + spriteSize * (0.464 + 0.01 * yawnOpen);
+          const rx = spriteSize * (0.018 + 0.024 * yawnOpen);
+          const ry = spriteSize * (0.012 + 0.036 * yawnOpen);
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          // Soft warm-ivory muzzle blend covering the closed :3 line while yawning
+          ctx.fillStyle = `rgba(252, 247, 238, ${clamp(yawnOpen * 1.15, 0, 0.96).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(
+            mx,
+            my - spriteSize * 0.002,
+            spriteSize * 0.058,
+            spriteSize * 0.026 + ry * 0.65,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+
+          // Rounded warm rose-plum open yawn mouth
+          ctx.fillStyle = "#6e2b36";
+          ctx.beginPath();
+          ctx.ellipse(mx, my + ry * 0.22, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Cute pastel pink cat tongue curled inside lower yawn
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(mx, my + ry * 0.22, rx, ry, 0, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.fillStyle = "#f29aa7";
+          ctx.beginPath();
+          ctx.ellipse(mx, my + ry * 0.78, rx * 0.82, ry * 0.58, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Crisp espresso outline matching impasto brushwork
+          ctx.strokeStyle = "#342218";
+          ctx.lineWidth = Math.max(1.35, spriteSize * 0.011);
+          ctx.beginPath();
+          ctx.ellipse(mx, my + ry * 0.22, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       // 1) Single-eye wink: composite ONLY the clicked eye half of the real hand-painted blink sprite
       const winkNorm = clamp(options.winkSec / 0.6, 0, 1);
       if (winkNorm > 0 && options.winkSide && options.blinkSprite) {
@@ -2163,8 +2450,8 @@ function drawPetFrame(
     // 2s-d. Floating emotion micro-effects (Zzz, thinking dots, dizzy stars, listening waves)
     drawEmotionEffects(ctx, frame, g);
 
-    // 2s-e. Subtle DND badge when dndMode is active
-    if (options.dndMode) {
+    // 2s-e. Subtle quiet-mode badge when dndMode is active (omitted in deep sleep where Zzz suffices)
+    if (options.dndMode && !isDeepSleepMode) {
       drawDndBadge(ctx, g);
     }
 
@@ -2771,6 +3058,7 @@ export function PetCanvas({
   const hindJumpRef = useRef<number>(0);
   const headPatRef = useRef<number>(0);
   const chinPurrRef = useRef<number>(0);
+  const bellRingRef = useRef<number>(0);
   const winkRef = useRef<{ side: "left" | "right" | null; remainingSec: number }>({
     side: null,
     remainingSec: 0,
@@ -2891,6 +3179,7 @@ export function PetCanvas({
         hindJumpRef.current > 0 ||
         headPatRef.current > 0 ||
         chinPurrRef.current > 0 ||
+        bellRingRef.current > 0 ||
         winkRef.current.remainingSec > 0 ||
         noseScrunchRef.current > 0 ||
         whiskerTwitchRef.current > 0 ||
@@ -3082,17 +3371,27 @@ export function PetCanvas({
         !opts.isDragging && !peekSprite && !isPerchDndSleep && opts.isWalking
           ? getCowCatWalkRigSprites(activeNativeOutfit)
           : null;
+      const sleepTransitionSprite =
+        !opts.isWalking && !opts.isDragging && !peekSprite
+          ? opts.sleepPhase === "settling"
+            ? getCowCatSleepTransitionSprite("settle")
+            : opts.sleepPhase === "waking_up"
+              ? getCowCatSleepTransitionSprite("wake_stretch")
+              : null
+          : null;
       const deepSleepSprite =
-        isPerchDndSleep ||
-        (!opts.isWalking &&
-          !opts.isDragging &&
-          !peekSprite &&
-          effectiveEmotion === "sleepy" &&
-          opts.sleepStage === "deep")
+        !sleepTransitionSprite &&
+        (isPerchDndSleep ||
+          (!opts.isWalking &&
+            !opts.isDragging &&
+            !peekSprite &&
+            effectiveEmotion === "sleepy" &&
+            opts.sleepStage === "deep"))
           ? getCowCatDeepSleepSprite(opts.deepSleepPose)
           : null;
       const perchSprite =
         !opts.isWalking &&
+        !sleepTransitionSprite &&
         !deepSleepSprite &&
         !peekSprite &&
         opts.isPerched &&
@@ -3103,6 +3402,7 @@ export function PetCanvas({
       const usingDragSprite = dragSprite !== null;
       const usingWalkVisual = walkRig !== null;
       const usingPerchSprite = perchSprite !== null;
+      const usingSleepTransitionSprite = sleepTransitionSprite !== null;
       const usingDeepSleepSprite = deepSleepSprite !== null;
       const inSleepChoreography = opts.sleepPhase !== "none";
       const lidP = drowsyEyelidProgressRef.current;
@@ -3116,27 +3416,29 @@ export function PetCanvas({
       const nextSprite =
         dragSprite ??
         peekSprite ??
+        sleepTransitionSprite ??
         deepSleepSprite ??
         perchSprite ??
         getCowCatSprite(spriteEmotion, forceClosedBlink, activeNativeOutfit);
 
-      const costumeMode: CostumeRenderMode = usingDeepSleepSprite
-        ? "deep_sleep"
-        : usingPeekSprite
-          ? isBottomEdgePeek
-            ? "perch"
-            : "edge_peek"
-          : usingDragSprite
-            ? opts.dragPose === "scruff"
-              ? "drag_scruff"
-              : opts.dragPose === "flail"
-                ? "drag_flail"
-                : "drag_pout"
-            : usingWalkVisual
-              ? "walking"
-              : usingPerchSprite
-                ? "perch"
-                : "sitting";
+      const costumeMode: CostumeRenderMode =
+        usingDeepSleepSprite || usingSleepTransitionSprite
+          ? "deep_sleep"
+          : usingPeekSprite
+            ? isBottomEdgePeek
+              ? "perch"
+              : "edge_peek"
+            : usingDragSprite
+              ? opts.dragPose === "scruff"
+                ? "drag_scruff"
+                : opts.dragPose === "flail"
+                  ? "drag_flail"
+                  : "drag_pout"
+              : usingWalkVisual
+                ? "walking"
+                : usingPerchSprite
+                  ? "perch"
+                  : "sitting";
 
       // Detect major posture transitions (sit <-> perch, sit -> deep_sleep) for smooth choreography
       const isMajorPoseTransition =
@@ -3254,6 +3556,9 @@ export function PetCanvas({
       if (chinPurrRef.current > 0) {
         chinPurrRef.current = Math.max(0, chinPurrRef.current - dtSec);
       }
+      if (bellRingRef.current > 0) {
+        bellRingRef.current = Math.max(0, bellRingRef.current - dtSec);
+      }
       if (winkRef.current.remainingSec > 0) {
         winkRef.current.remainingSec = Math.max(0, winkRef.current.remainingSec - dtSec);
         if (winkRef.current.remainingSec <= 0) {
@@ -3274,7 +3579,7 @@ export function PetCanvas({
       }
       if (opts.sleepPhase === "closing_eyes") {
         drowsyEyelidProgressRef.current = clamp(
-          drowsyEyelidProgressRef.current + dtSec / 1.45,
+          drowsyEyelidProgressRef.current + dtSec / 1.65,
           0,
           1,
         );
@@ -3332,11 +3637,13 @@ export function PetCanvas({
         hindJumpSec: hindJumpRef.current,
         headPatSec: headPatRef.current,
         chinPurrSec: chinPurrRef.current,
+        bellRingSec: bellRingRef.current,
         winkSide: winkRef.current.side,
         winkSec: winkRef.current.remainingSec,
         noseScrunchSec: noseScrunchRef.current,
         whiskerTwitchSec: whiskerTwitchRef.current,
         drowsyEyelidProgress: drowsyEyelidProgressRef.current,
+        isClosingEyes: opts.sleepPhase === "closing_eyes",
         undressShimmerSec: undressShimmerRef.current,
         wakeStretchSec: wakeStretchRef.current,
         settleProgress,
@@ -3353,6 +3660,7 @@ export function PetCanvas({
           usingDragSprite ||
           usingWalkVisual ||
           usingPerchSprite ||
+          usingSleepTransitionSprite ||
           usingDeepSleepSprite
             ? null
             : getCowCatTailSprite(activeNativeOutfit),
@@ -3445,10 +3753,14 @@ export function PetCanvas({
           { symbol: "✦", color: "#f3d580", size: 15 },
           { symbol: "✦", color: "#fde047", size: 11 },
         ]);
+      } else if (zone === "chest") {
+        spawnParticles(x, y - 10, [
+          { symbol: "?", color: "#f3d580", size: 17 },
+        ]);
       } else if (zone === "bell") {
         spawnParticles(x, y - 6, [
-          { symbol: "♪", color: "#fbbf24", size: 16 },
-          { symbol: "✦", color: "#fde047", size: 12 },
+          { symbol: "♪", color: "#f3d580", size: 16 },
+          { symbol: "✦", color: "#e6c26e", size: 12 },
         ]);
       } else if (zone === "belly") {
         spawnParticles(x, y - 6, [
@@ -3629,6 +3941,9 @@ export function PetCanvas({
         emitZoneReactionParticles(zone, x, y, isDoubleTap);
         if (zone === "ears") {
           earFlutterRef.current = 0.78;
+        } else if (zone === "bell") {
+          bellRingRef.current = 0.75;
+          earFlutterRef.current = 0.55;
         } else if (zone === "head") {
           headPatRef.current = 0.65;
         } else if (zone === "chin") {

@@ -41,6 +41,7 @@ export interface FishChaseStatePayload {
   chasing: boolean;
   facing: number;
   caught: boolean;
+  running?: boolean;
 }
 
 /** Payload emitted when a native OS drag gesture ends. */

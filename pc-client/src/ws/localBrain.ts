@@ -545,7 +545,8 @@ export class LocalPetBrain {
         typeof payload.intensity === "number" ? payload.intensity : 0.7;
       const isShy =
         intensity >= 0.8 || (this.state.affinity >= 80 && intensity >= 0.6);
-      const emotion: Emotion = isShy ? "shy" : "happy";
+      // Forehead pat keeps eyes open & bashfully gazing up (contrasting with closed-eye chin bliss)
+      const emotion: Emotion = "shy";
       const action: Action = "none";
       this.state = {
         ...this.state,

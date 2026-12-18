@@ -1234,7 +1234,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       if (isFishTeaseRef.current) {
         isFishTeaseRef.current = false;
         setIsFishTeaseMode(false);
-        setFishChaseState({ chasing: false, facing: 1 });
+        setFishChaseState({ chasing: false, facing: 1, running: false });
         void tauriBridge.setFishTeaseMode(false);
       }
       if (edgePeekRef.current) {
@@ -1282,7 +1282,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       if (isFishTeaseRef.current) {
         isFishTeaseRef.current = false;
         setIsFishTeaseMode(false);
-        setFishChaseState({ chasing: false, facing: 1 });
+        setFishChaseState({ chasing: false, facing: 1, running: false });
         void tauriBridge.setFishTeaseMode(false);
         emitPlayfulReaction("happy", "bounce", "呼呼…抓到啦，逗猫棒收起来休息一下喵~ 🐟");
         return;
@@ -1339,11 +1339,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         );
       } else if (zone === "nose") {
         emitPlayfulReaction(
-          "idle",
+          "sleepy",
           "none",
           isDoubleTap
-            ? "阿嚏~ 鼻子皱成一团啦，好痒喵！"
-            : "皱皱小鼻子~ 轻点戳鼻尖嘛喵！",
+            ? "半眯着眼皱皱小鼻子~ 阿嚏，好痒喵！"
+            : "半眯起眼皱皱小鼻子~ 轻点戳鼻尖嘛喵！",
         );
       } else if (zone === "mouth") {
         emitPlayfulReaction(
@@ -1363,11 +1363,19 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         );
       } else if (zone === "ears") {
         emitPlayfulReaction(
-          isDoubleTap ? "happy" : "shy",
+          isDoubleTap ? "happy" : "listening",
           "none",
           isDoubleTap
             ? "耳朵要起飞啦喵~ 呼呼~ ✨"
             : "哎呀别捏我耳朵啦，痒痒的喵~ ✨",
+        );
+      } else if (zone === "chest") {
+        emitPlayfulReaction(
+          "listening",
+          "none",
+          isDoubleTap
+            ? "？干嘛老戳本喵这里呀，又不是铃铛喵~"
+            : "？为什么戳我呀喵？",
         );
       } else if (zone === "bell") {
         const preset = resolveCostumePreset(appSettings.costume);
@@ -1383,7 +1391,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               : isDoubleTap
                 ? "叮铃叮铃~ 小铃铛响个不停，本喵一直在听呢喵！"
                 : "叮铃~ 轻碰领口小铃铛，是在叫本喵吗喵？";
-        emitPlayfulReaction("listening", "wiggle", neckLine);
+        emitPlayfulReaction("listening", "none", neckLine);
       } else if (zone === "paws") {
         const now = Date.now();
         const prev = pawPokeRef.current;
@@ -1490,7 +1498,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [fishChaseState, setFishChaseState] = useState<{
     chasing: boolean;
     facing: -1 | 1;
-  }>({ chasing: false, facing: 1 });
+    running: boolean;
+  }>({ chasing: false, facing: 1, running: false });
   const isFishTeaseRef = useRef(false);
   isFishTeaseRef.current = isFishTeaseMode;
 
@@ -1501,7 +1510,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }
       isFishTeaseRef.current = false;
       setIsFishTeaseMode(false);
-      setFishChaseState({ chasing: false, facing: 1 });
+      setFishChaseState({ chasing: false, facing: 1, running: false });
       void tauriBridge.setFishTeaseMode(false);
       if (announce) {
         emitPlayfulReaction("happy", "bounce", "呼呼…跑累啦，小鱼干逗猫游戏结束喵~ 🐟");
@@ -1544,6 +1553,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             setFishChaseState({
               chasing: Boolean(payload.chasing),
               facing: nextFacing,
+              running: Boolean(payload.running),
             });
             if (payload.caught) {
               setFeedTriggerKey((k) => k + 1);
@@ -1983,17 +1993,17 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         idle_seconds: 0,
       });
 
-      // Cozy wake-up stretch transition: sit up with eyes opening gradually -> bright awake!
+      // Cozy wake-up stretch transition: hand-painted morning stretch pose -> bright awake!
       setSleepStage("awake");
       setSleepPhase("waking_up");
       emitPlayfulReaction(
         "idle",
-        "wiggle",
+        "none",
         "唔…伸个大懒腰，睡得好香呀喵~ 要不要帮本喵挑身衣服穿呢？☀",
       );
       const tAwake = window.setTimeout(() => {
         setSleepPhase("none");
-      }, 1100);
+      }, 1250);
       sleepSeqTimersRef.current.push(tAwake);
     } else {
       manualSleepActiveRef.current = true;
@@ -2041,19 +2051,19 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           }, 550);
           sleepSeqTimersRef.current.push(tStrip);
         }
-      }, 1550);
+      }, 1750);
       sleepSeqTimersRef.current.push(tUndress);
 
-      // Stage 2: Gentle crouch-and-tuck settling beat (650ms) before curling into deep sleep
+      // Stage 2: Dedicated hand-painted crouch-and-tuck pose (sleep_settle.webp, 750ms) before deep sleep
       const tSettle = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
         }
         setSleepPhase("settling");
-      }, 2750);
+      }, 2900);
       sleepSeqTimersRef.current.push(tSettle);
 
-      // Stage 3: Smooth 420ms cross-fade into curled / loaf deep sleep
+      // Stage 3: Smooth cross-fade into curled / loaf deep sleep
       const tDeep = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
@@ -2061,7 +2071,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setSleepPhase("none");
         setDeepSleepPose(selectDeepSleepPose());
         setSleepStage("deep");
-      }, 3400);
+      }, 3650);
       sleepSeqTimersRef.current.push(tDeep);
     }
   }, [
@@ -2915,7 +2925,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             edgePeek={edgePeek}
             costume={normalizeCostumeSettings(appSettings.costume)}
             isWalking={isFishTeaseMode ? fishChaseState.chasing : roamUi.isWalking}
-            isRunning={isFishTeaseMode ? fishChaseState.chasing : roamUi.isRunning}
+            isRunning={
+              isFishTeaseMode
+                ? fishChaseState.chasing && fishChaseState.running
+                : roamUi.isRunning
+            }
             isPerched={isPerchedOnWindow}
             sleepStage={sleepStage}
             sleepPhase={sleepPhase}
@@ -2924,7 +2938,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             walkPhaseRad={roamUi.walkPhaseRad}
             walkCadence={
               isFishTeaseMode
-                ? 10.2
+                ? fishChaseState.running
+                  ? 10.2
+                  : 6.2
                 : escapeSprintRef.current.active
                   ? escapeSprintRef.current.cadenceRadPerSec
                   : 6.0

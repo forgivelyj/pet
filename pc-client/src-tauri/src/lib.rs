@@ -738,6 +738,7 @@ struct FishChaseStatePayload {
     chasing: bool,
     facing: i32,
     caught: bool,
+    running: bool,
 }
 
 /// Toggles Fish Tease Mode (the cat actively chases the user's desktop cursor like a dangling fish treat).
@@ -765,6 +766,7 @@ fn set_fish_tease_mode(
                 chasing: false,
                 facing: 1,
                 caught: false,
+                running: false,
             },
         );
     }
@@ -780,6 +782,9 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
         let mut chase_accum_y: f64 = 0.0;
         let mut last_chasing = false;
         let mut last_chase_facing: i32 = 1;
+        let mut last_chase_running = false;
+        let mut last_cursor_pos: Option<(f64, f64)> = None;
+        let mut smooth_cursor_speed: f64 = 0.0;
 
         loop {
             let interaction = app.state::<OverlayInteractionState>();
@@ -807,6 +812,13 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                 };
 
                 let scale = window.scale_factor().unwrap_or(1.0);
+                if let Some((prev_cx, prev_cy)) = last_cursor_pos {
+                    let inst_speed = ((cursor.x - prev_cx).hypot(cursor.y - prev_cy) / scale) / dt;
+                    smooth_cursor_speed =
+                        smooth_cursor_speed * 0.78 + inst_speed.min(1800.0) * 0.22;
+                }
+                last_cursor_pos = Some((cursor.x, cursor.y));
+
                 let lx = (cursor.x - pos.x as f64) / scale;
                 let ly = (cursor.y - pos.y as f64) / scale;
                 // Pause chasing when cursor is over the dock or exit pill so the user can effortlessly click to stop
@@ -821,9 +833,20 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
 
                 if !over_ui && dist > stop_radius {
                     let facing = if dx >= 0.0 { 1 } else { -1 };
-                    // Brisk playful trot that eases down just short of the teaser wand ("保持追不上")
-                    let speed_factor = ((dist - stop_radius) / (120.0 * scale)).clamp(0.36, 1.0);
-                    let speed_px_per_sec = 325.0 * scale * speed_factor;
+                    let dist_logical = (dist - stop_radius) / scale;
+                    // Slow/nearby teaser wand -> calm 4-beat walk; fast/far wand -> bounding gallop run (with hysteresis)
+                    let running = if last_chase_running {
+                        !(dist_logical < 95.0 && smooth_cursor_speed < 170.0)
+                    } else {
+                        dist_logical >= 135.0 || smooth_cursor_speed >= 260.0
+                    };
+                    let speed_px_per_sec = if running {
+                        let run_factor = (dist_logical / 180.0).clamp(0.68, 1.0);
+                        335.0 * scale * run_factor
+                    } else {
+                        let walk_factor = (dist_logical / 135.0).clamp(0.55, 1.0);
+                        152.0 * scale * walk_factor
+                    };
                     chase_accum_x += (dx / dist) * speed_px_per_sec * dt;
                     chase_accum_y += (dy / dist) * speed_px_per_sec * dt;
                     let step_x = chase_accum_x.trunc() as i32;
@@ -845,15 +868,18 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                         let _ = window.set_position(PhysicalPosition::new(nx, ny));
                     }
 
-                    if !last_chasing || last_chase_facing != facing {
+                    if !last_chasing || last_chase_facing != facing || last_chase_running != running
+                    {
                         last_chasing = true;
                         last_chase_facing = facing;
+                        last_chase_running = running;
                         let _ = app.emit(
                             EVENT_FISH_CHASE_STATE,
                             FishChaseStatePayload {
                                 chasing: true,
                                 facing,
                                 caught: false,
+                                running,
                             },
                         );
                     }
@@ -863,12 +889,14 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                     // Keep the cat tantalizingly just out of reach (never auto-catches)
                     if last_chasing {
                         last_chasing = false;
+                        last_chase_running = false;
                         let _ = app.emit(
                             EVENT_FISH_CHASE_STATE,
                             FishChaseStatePayload {
                                 chasing: false,
                                 facing: last_chase_facing,
                                 caught: false,
+                                running: false,
                             },
                         );
                     }
@@ -876,6 +904,9 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                 continue;
             } else if last_chasing {
                 last_chasing = false;
+                last_chase_running = false;
+                last_cursor_pos = None;
+                smooth_cursor_speed = 0.0;
                 chase_accum_x = 0.0;
                 chase_accum_y = 0.0;
                 let _ = app.emit(
@@ -884,8 +915,12 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                         chasing: false,
                         facing: last_chase_facing,
                         caught: false,
+                        running: false,
                     },
                 );
+            } else {
+                last_cursor_pos = None;
+                smooth_cursor_speed = 0.0;
             }
 
             let vx = interaction.get_roam_vx();

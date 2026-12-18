@@ -34,6 +34,8 @@ import walkLegHindFarUrl from "../assets/pet/walk_leg_hind_far.webp";
 import perchUrl from "../assets/pet/perch.webp";
 import sleepCurlUrl from "../assets/pet/sleep_curl.webp";
 import sleepLoafUrl from "../assets/pet/sleep_loaf.webp";
+import sleepSettleUrl from "../assets/pet/sleep_settle.webp";
+import wakeStretchUrl from "../assets/pet/wake_stretch.webp";
 import dragScruffUrl from "../assets/pet/drag_scruff.webp";
 import dragFlailUrl from "../assets/pet/drag_flail.webp";
 import dragPoutUrl from "../assets/pet/drag_pout.webp";
@@ -385,6 +387,17 @@ export function getCowCatDeepSleepSprite(
   pose: DeepSleepPose,
 ): HTMLImageElement | null {
   const img = ensureLazyImg(COW_CAT_DEEP_SLEEP_URLS[pose], "shared");
+  return isSpriteReady(img) ? img : null;
+}
+
+/** Returns the loaded sleep/wake transition sprite (`"settle"` crouch-tuck or `"wake_stretch"` morning stretch). */
+export function getCowCatSleepTransitionSprite(
+  kind: "settle" | "wake_stretch",
+): HTMLImageElement | null {
+  const img = ensureLazyImg(
+    kind === "settle" ? sleepSettleUrl : wakeStretchUrl,
+    "shared",
+  );
   return isSpriteReady(img) ? img : null;
 }
 
