@@ -25,12 +25,10 @@ import surprisedUrl from "../assets/pet/surprised.webp";
 import shyUrl from "../assets/pet/shy.webp";
 import tailUrl from "../assets/pet/tail.webp";
 import tailLadyUrl from "../assets/pet/tail_lady.webp";
-import walk0Url from "../assets/pet/walk_0.webp";
-import walk1Url from "../assets/pet/walk_1.webp";
-import walk2Url from "../assets/pet/walk_2.webp";
-import walk3Url from "../assets/pet/walk_3.webp";
 import walkBodyUrl from "../assets/pet/walk_body.webp";
 import walkTailUrl from "../assets/pet/walk_tail.webp";
+import walkLegNearUrl from "../assets/pet/walk_leg_near.webp";
+import walkLegFarUrl from "../assets/pet/walk_leg_far.webp";
 import perchUrl from "../assets/pet/perch.webp";
 import sleepCurlUrl from "../assets/pet/sleep_curl.webp";
 import sleepLoafUrl from "../assets/pet/sleep_loaf.webp";
@@ -72,28 +70,11 @@ import ladyDragFlailUrl from "../assets/pet/outfit_lady_drag_flail.webp";
 import ladyPeekNormalUrl from "../assets/pet/outfit_lady_peek_normal.webp";
 import ladyPeekTimidUrl from "../assets/pet/outfit_lady_peek_timid.webp";
 
-// Standalone 2D accessory layers (used for custom mix-and-match in Settings)
-import hatGentlemanRedUrl from "../assets/pet/hat_gentleman_red.webp";
-import hatLadyRoseUrl from "../assets/pet/hat_lady_rose.webp";
-import eyeMonocleUrl from "../assets/pet/eye_monocle.webp";
-import neckGentlemanCoatUrl from "../assets/pet/neck_gentleman_coat.webp";
-import neckLadyCapeletUrl from "../assets/pet/neck_lady_capelet.webp";
-import tailLadyStarLaceUrl from "../assets/pet/tail_lady_star_lace.webp";
-import pawsLadyCuffsUrl from "../assets/pet/paws_lady_cuffs.webp";
-
 export type PetSpriteKey = Emotion | "blink";
 export type DeepSleepPose = "curl" | "loaf";
 export type DragPose = "scruff" | "flail" | "pout";
 export type PeekPose = "normal" | "timid";
 export type NativeOutfitId = "classic" | "nova_gentleman" | "nova_lady";
-export type CostumeLayerKey =
-  | "hat_gentleman_red"
-  | "hat_lady_rose"
-  | "eye_monocle"
-  | "neck_gentleman_coat"
-  | "neck_lady_capelet"
-  | "tail_lady_star_lace"
-  | "paws_lady_cuffs";
 
 export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
   idle: idleUrl,
@@ -194,25 +175,6 @@ export const NATIVE_OUTFIT_URLS: Record<
     },
   },
 };
-
-/** Standalone transparent WebP accessory layers for custom mix-and-match in Settings. */
-export const COSTUME_LAYER_URLS: Record<CostumeLayerKey, string> = {
-  hat_gentleman_red: hatGentlemanRedUrl,
-  hat_lady_rose: hatLadyRoseUrl,
-  eye_monocle: eyeMonocleUrl,
-  neck_gentleman_coat: neckGentlemanCoatUrl,
-  neck_lady_capelet: neckLadyCapeletUrl,
-  tail_lady_star_lace: tailLadyStarLaceUrl,
-  paws_lady_cuffs: pawsLadyCuffsUrl,
-};
-
-/** 4-frame side-view walking cycle sprites (fallback / legacy reference). */
-export const COW_CAT_WALK_URLS: readonly string[] = [
-  walk0Url,
-  walk1Url,
-  walk2Url,
-  walk3Url,
-];
 
 /** Normalized pivot point of the front-view tail root inside the square sprite canvas. */
 export const TAIL_PIVOT_NORM = {
@@ -332,6 +294,8 @@ export function getCowCatWalkRigSprites(
 ): {
   body: HTMLImageElement;
   tail: HTMLImageElement;
+  legNear: HTMLImageElement;
+  legFar: HTMLImageElement;
 } | null {
   evictInactiveOutfits(outfit);
   const bodyUrl =
@@ -340,8 +304,20 @@ export function getCowCatWalkRigSprites(
       : NATIVE_OUTFIT_URLS[outfit].walkBody;
   const bodyImg = ensureLazyImg(bodyUrl, outfit);
   const tailImg = ensureLazyImg(COW_CAT_WALK_TAIL_URL, "shared");
-  if (isSpriteReady(bodyImg) && isSpriteReady(tailImg)) {
-    return { body: bodyImg, tail: tailImg };
+  const legNearImg = ensureLazyImg(walkLegNearUrl, "shared");
+  const legFarImg = ensureLazyImg(walkLegFarUrl, "shared");
+  if (
+    isSpriteReady(bodyImg) &&
+    isSpriteReady(tailImg) &&
+    isSpriteReady(legNearImg) &&
+    isSpriteReady(legFarImg)
+  ) {
+    return {
+      body: bodyImg,
+      tail: tailImg,
+      legNear: legNearImg,
+      legFar: legFarImg,
+    };
   }
   return null;
 }
@@ -390,29 +366,6 @@ export function getCowCatPeekSprite(
       ? COW_CAT_PEEK_URLS[pose]
       : NATIVE_OUTFIT_URLS[outfit].peek[pose];
   const img = ensureLazyImg(url, outfit);
-  return isSpriteReady(img) ? img : null;
-}
-
-/** Returns a loaded standalone 2D costume accessory layer (for custom mix-and-match, lazy). */
-export function getCostumeLayerSprite(
-  key: CostumeLayerKey,
-): HTMLImageElement | null {
-  const img = ensureLazyImg(COSTUME_LAYER_URLS[key], "shared");
-  return isSpriteReady(img) ? img : null;
-}
-
-/** Returns the loaded side-view walking sprite for the given cycle index (0..3, lazy fallback). */
-export function getCowCatWalkSprite(frameIndex: number): HTMLImageElement | null {
-  const count = COW_CAT_WALK_URLS.length;
-  if (count === 0) {
-    return null;
-  }
-  const idx = ((Math.floor(frameIndex) % count) + count) % count;
-  const url = COW_CAT_WALK_URLS[idx];
-  if (!url) {
-    return null;
-  }
-  const img = ensureLazyImg(url, "classic");
   return isSpriteReady(img) ? img : null;
 }
 

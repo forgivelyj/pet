@@ -391,33 +391,17 @@ export interface DragReaction {
   text: string;
 }
 
-export interface DragReactionContext {
-  currentEmotion?: PetStateSnapshot["current_emotion"];
-  sleepStage?: "awake" | "drowsy" | "deep";
-}
-
 /**
- * Selects a context-aware lifted/dragged pose & reaction following the
- * emotion/action transition matrix:
- * - Lifted out of deep sleep -> grumpy wake-up tsundere pout
- * - Caught while walking / side-facing -> scruff-lift limp pose ("别拎我后颈皮")
- * - Lifted while sitting front-facing -> emotion-weighted choice between
- *   flailing claws ("张牙舞爪") and tsundere pout ("瘪嘴傲娇").
+ * Selects a deterministic context- and body-zone-aware lifted/dragged pose:
+ * - Caught while walking, chasing Teaser Wand, or perched/clinging on screen edge -> scruff-lift ("别拎我后颈皮")
+ * - Dragged from lower body while sitting (belly / paws / hind_paws / tail) -> flailing claws ("张牙舞爪")
+ * - Dragged from upper body while sitting (head / ears / face / collar) -> lifted pout ("抱起傲娇")
  */
 export function selectDragReaction(
-  wasWalkingOrSide: boolean,
-  rng: number = Math.random(),
-  context?: DragReactionContext,
+  isScruffContext: boolean,
+  grabZone?: PetBodyZone | null,
 ): DragReaction {
-  if (context?.sleepStage === "deep") {
-    return {
-      pose: "pout",
-      emotion: "shy",
-      action: "none",
-      text: "唔…谁把本喵从美梦里拎起来的，哼！",
-    };
-  }
-  if (wasWalkingOrSide) {
+  if (isScruffContext) {
     return {
       pose: "scruff",
       emotion: "surprised",
@@ -425,11 +409,12 @@ export function selectDragReaction(
       text: "哎呀别拎我后颈皮喵~！",
     };
   }
-  const flailThreshold =
-    context?.currentEmotion === "happy" || context?.currentEmotion === "shy"
-      ? 0.35
-      : 0.65;
-  if (rng < flailThreshold) {
+  const isLowerBody =
+    grabZone === "belly" ||
+    grabZone === "paws" ||
+    grabZone === "hind_paws" ||
+    grabZone === "tail";
+  if (isLowerBody) {
     return {
       pose: "flail",
       emotion: "surprised",
@@ -1167,27 +1152,37 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     [clearEdgePeekTimers, emitPlayfulReaction, returnFromEdgePeek],
   );
 
-  const handleDragStart = useCallback(() => {
-    markUserInteraction();
-    setContextMenu(null);
-    if (edgePeekRef.current) {
-      clearEdgePeekTimers();
-      setEdgePeek(null);
-    }
-    const wasWalkingOrSide =
-      roamStateRef.current.mode === "walking" ||
-      Date.now() - lastWalkedAtMsRef.current < 1600;
-    const reaction = selectDragReaction(wasWalkingOrSide, Math.random(), {
-      currentEmotion: intentStateRef.current.emotion,
-      sleepStage:
-        intentStateRef.current.emotion === "sleepy" ? "drowsy" : "awake",
-    });
-    dragPoseRef.current = reaction.pose;
-    setDragPose(reaction.pose);
-    setIsDraggingPet(true);
-    emitPlayfulReaction(reaction.emotion, reaction.action, reaction.text);
-    void tauriBridge.startWindowDrag();
-  }, [clearEdgePeekTimers, emitPlayfulReaction, markUserInteraction]);
+  const handleDragStart = useCallback(
+    (grabZone?: PetBodyZone | null) => {
+      markUserInteraction();
+      setContextMenu(null);
+      const isScruffContext =
+        roamStateRef.current.mode === "walking" ||
+        Date.now() - lastWalkedAtMsRef.current < 2500 ||
+        isFishTeaseRef.current ||
+        isPerchedOnWindowRef.current ||
+        edgePeekRef.current !== null;
+
+      if (isFishTeaseRef.current) {
+        isFishTeaseRef.current = false;
+        setIsFishTeaseMode(false);
+        setFishChaseState({ chasing: false, facing: 1 });
+        void tauriBridge.setFishTeaseMode(false);
+      }
+      if (edgePeekRef.current) {
+        clearEdgePeekTimers();
+        setEdgePeek(null);
+      }
+
+      const reaction = selectDragReaction(isScruffContext, grabZone);
+      dragPoseRef.current = reaction.pose;
+      setDragPose(reaction.pose);
+      setIsDraggingPet(true);
+      emitPlayfulReaction(reaction.emotion, reaction.action, reaction.text);
+      void tauriBridge.startWindowDrag();
+    },
+    [clearEdgePeekTimers, emitPlayfulReaction, markUserInteraction],
+  );
 
   const bellyPokeRef = useRef<{ count: number; lastMs: number }>({
     count: 0,
@@ -2792,10 +2787,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             onPetHead={handlePetHead}
             onTouchZone={handleTouchZone}
             onRubHead={handleRubHead}
-            onDragStart={() => {
-              stopFishTeaseMode(false);
-              handleDragStart();
-            }}
+            onDragStart={handleDragStart}
             onContextMenu={undefined}
             onHoverCharacterChange={setIsHoveringCharacter}
           />

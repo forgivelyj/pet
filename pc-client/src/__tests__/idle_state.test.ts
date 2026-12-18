@@ -13,7 +13,6 @@ import {
   computeTailWagAngleRad,
 } from "../renderer/PetCanvas";
 import {
-  COSTUME_LAYER_URLS,
   COW_CAT_DEEP_SLEEP_URLS,
   COW_CAT_DRAG_URLS,
   COW_CAT_PERCH_URL,
@@ -21,7 +20,6 @@ import {
   COW_CAT_TAIL_URL,
   COW_CAT_WALK_BODY_URL,
   COW_CAT_WALK_TAIL_URL,
-  COW_CAT_WALK_URLS,
   TAIL_CUT_POLYGON_NORM,
   TAIL_PIVOT_NORM,
 } from "../renderer/petSprites";
@@ -121,12 +119,10 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     expect(paused.state.remainingSec).toBeGreaterThanOrEqual(6);
   });
 
-  it("registers isolated tail layer, 4-frame walk cycle, perch sprite, and bounded tail wag angles", () => {
+  it("registers isolated tail layer, perch sprite, and bounded tail wag angles", () => {
     expect(COW_CAT_TAIL_URL).toBeTruthy();
     expect(COW_CAT_PERCH_URL).toBeTruthy();
     expect(COW_CAT_PERCH_URL).not.toBe(COW_CAT_SPRITE_URLS.idle);
-    expect(COW_CAT_WALK_URLS).toHaveLength(4);
-    expect(new Set(COW_CAT_WALK_URLS).size).toBe(4);
     expect(TAIL_PIVOT_NORM.x).toBeGreaterThan(0.5);
     expect(TAIL_PIVOT_NORM.y).toBeGreaterThan(0.5);
     expect(TAIL_CUT_POLYGON_NORM.length).toBeGreaterThanOrEqual(6);
@@ -168,22 +164,30 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     }
   });
 
-  it("selects context-aware drag poses (deep-sleep pout, walking scruff, front flail or tsundere pout)", () => {
-    const deepWake = selectDragReaction(false, 0.1, { sleepStage: "deep" });
-    expect(deepWake.pose).toBe("pout");
-    expect(deepWake.text).toContain("美梦");
-
-    const scruff = selectDragReaction(true, 0.2);
+  it("selects deterministic zone- and context-aware drag poses (scruff, lower-body flail, upper-body pout)", () => {
+    const scruff = selectDragReaction(true, "head");
     expect(scruff.pose).toBe("scruff");
     expect(scruff.text).toContain("后颈皮");
 
-    const flail = selectDragReaction(false, 0.2, { currentEmotion: "idle" });
-    expect(flail.pose).toBe("flail");
-    expect(flail.emotion).toBe("surprised");
+    const flailBelly = selectDragReaction(false, "belly");
+    expect(flailBelly.pose).toBe("flail");
+    expect(flailBelly.emotion).toBe("surprised");
 
-    const pout = selectDragReaction(false, 0.8, { currentEmotion: "happy" });
-    expect(pout.pose).toBe("pout");
-    expect(pout.emotion).toBe("shy");
+    const flailTail = selectDragReaction(false, "tail");
+    expect(flailTail.pose).toBe("flail");
+
+    const flailPaws = selectDragReaction(false, "paws");
+    expect(flailPaws.pose).toBe("flail");
+
+    const poutHead = selectDragReaction(false, "head");
+    expect(poutHead.pose).toBe("pout");
+    expect(poutHead.emotion).toBe("shy");
+
+    const poutEars = selectDragReaction(false, "ears");
+    expect(poutEars.pose).toBe("pout");
+
+    const poutDefault = selectDragReaction(false, null);
+    expect(poutDefault.pose).toBe("pout");
 
     expect(COW_CAT_DRAG_URLS.scruff).toBeTruthy();
     expect(COW_CAT_DRAG_URLS.flail).toBeTruthy();
@@ -191,7 +195,7 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     expect(new Set(Object.values(COW_CAT_DRAG_URLS)).size).toBe(3);
   });
 
-  it("resolves NOVA 2D layered costume presets (including Lady v7 tail/paw layers) and dual edge-peek sprites", () => {
+  it("resolves NOVA native costume presets", () => {
     expect(resolveCostumePreset(COSTUME_PRESETS.classic)).toBe("classic");
     expect(resolveCostumePreset(COSTUME_PRESETS.nova_gentleman)).toBe("nova_gentleman");
     expect(resolveCostumePreset(COSTUME_PRESETS.nova_lady)).toBe("nova_lady");
@@ -206,8 +210,6 @@ describe("Phase 2 desktop roaming & Phase 3 layered tail", () => {
     ).toBe("custom");
 
     expect(normalizeCostumeSettings(undefined)).toEqual(COSTUME_PRESETS.classic);
-    expect(Object.keys(COSTUME_LAYER_URLS)).toHaveLength(7);
-    expect(new Set(Object.values(COSTUME_LAYER_URLS)).size).toBe(7);
   });
 
   it("uses natural chest-expansion breathing without squishing the cat flat", () => {
