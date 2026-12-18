@@ -546,7 +546,7 @@ export class LocalPetBrain {
       const isShy =
         intensity >= 0.8 || (this.state.affinity >= 80 && intensity >= 0.6);
       const emotion: Emotion = isShy ? "shy" : "happy";
-      const action: Action = intensity >= 0.8 ? "bounce" : "wiggle";
+      const action: Action = "none";
       this.state = {
         ...this.state,
         current_emotion: emotion,

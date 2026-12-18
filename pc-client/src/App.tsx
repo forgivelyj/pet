@@ -990,10 +990,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const edgePeekTimersRef = useRef<number[]>([]);
   const escapeSprintRef = useRef<{
     active: boolean;
+    isRunning: boolean;
     facing: -1 | 1;
     phaseRad: number;
     cadenceRadPerSec: number;
-  }>({ active: false, facing: 1, phaseRad: 0, cadenceRadPerSec: 8.6 });
+  }>({ active: false, isRunning: false, facing: 1, phaseRad: 0, cadenceRadPerSec: 8.6 });
   const lastWalkedAtMsRef = useRef<number>(0);
   const [feedTriggerKey, setFeedTriggerKey] = useState(0);
 
@@ -1003,6 +1004,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     }
     edgePeekTimersRef.current = [];
     escapeSprintRef.current.active = false;
+    escapeSprintRef.current.isRunning = false;
   }, []);
 
   useEffect(() => {
@@ -1065,6 +1067,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setEdgePeek(null);
         escapeSprintRef.current = {
           active: true,
+          isRunning: false,
           facing: walkInFacing,
           phaseRad: 0,
           cadenceRadPerSec: 5.8,
@@ -1072,15 +1075,18 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setRoamUi((prev) => ({
           ...prev,
           isWalking: true,
+          isRunning: false,
           facing: walkInFacing,
         }));
         void tauriBridge.moveToScreenEdge(side, -0.35, 920);
 
         const tArrive = window.setTimeout(() => {
           escapeSprintRef.current.active = false;
+          escapeSprintRef.current.isRunning = false;
           setRoamUi((prev) => ({
             ...prev,
             isWalking: false,
+            isRunning: false,
             facing: walkInFacing,
             walkPhaseRad: 0,
           }));
@@ -1099,6 +1105,60 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     [clearEdgePeekTimers, emitPlayfulReaction],
   );
 
+  const triggerWalkAway = useCallback(
+    (line: string) => {
+      clearEdgePeekTimers();
+      const activeEdge = edgePeekRef.current;
+      if (activeEdge?.side === "bottom") {
+        setEdgePeek(null);
+        edgePeekRef.current = null;
+        setShowEdgeDndPrompt(false);
+        void tauriBridge.detachWindowPerch();
+      } else if (isPerchedOnWindowRef.current) {
+        setIsPerchedOnWindow(false);
+        void tauriBridge.detachWindowPerch();
+      }
+
+      const walkDir: -1 | 1 = Math.random() < 0.5 ? -1 : 1;
+      const walkMs = 2100;
+      escapeSprintRef.current = {
+        active: true,
+        isRunning: false,
+        facing: walkDir,
+        phaseRad: 0,
+        cadenceRadPerSec: 5.6,
+      };
+      setRoamUi((prev) => ({
+        ...prev,
+        isWalking: true,
+        isRunning: false,
+        facing: walkDir,
+      }));
+      if (tauriBridge.isTauriRuntime()) {
+        lastSentRoamVxRef.current = walkDir * 72;
+        void tauriBridge.setRoamVelocity(walkDir * 72);
+      }
+      emitPlayfulReaction("shy", "none", line);
+
+      const tStop = window.setTimeout(() => {
+        escapeSprintRef.current.active = false;
+        escapeSprintRef.current.isRunning = false;
+        if (tauriBridge.isTauriRuntime()) {
+          lastSentRoamVxRef.current = 0;
+          void tauriBridge.setRoamVelocity(0);
+        }
+        setRoamUi((prev) => ({
+          ...prev,
+          isWalking: false,
+          isRunning: false,
+          walkPhaseRad: 0,
+        }));
+      }, walkMs);
+      edgePeekTimersRef.current.push(tStop);
+    },
+    [clearEdgePeekTimers, emitPlayfulReaction],
+  );
+
   const triggerFlailEscapeAndPeek = useCallback(
     (preferredSide: "left" | "right" | "nearest" = "nearest") => {
       clearEdgePeekTimers();
@@ -1110,19 +1170,27 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           const sprintFacing: -1 | 1 = resolvedSide === "left" ? -1 : 1;
           escapeSprintRef.current = {
             active: true,
+            isRunning: true,
             facing: sprintFacing,
             phaseRad: 0,
-            cadenceRadPerSec: 8.6,
+            cadenceRadPerSec: 9.8,
           };
           setRoamUi((prev) => ({
             ...prev,
             isWalking: true,
+            isRunning: true,
             facing: sprintFacing,
           }));
 
           const tSprintEnd = window.setTimeout(() => {
             escapeSprintRef.current.active = false;
-            setRoamUi((prev) => ({ ...prev, isWalking: false, walkPhaseRad: 0 }));
+            escapeSprintRef.current.isRunning = false;
+            setRoamUi((prev) => ({
+              ...prev,
+              isWalking: false,
+              isRunning: false,
+              walkPhaseRad: 0,
+            }));
           }, sprintMs);
           edgePeekTimersRef.current.push(tSprintEnd);
 
@@ -1185,6 +1253,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   );
 
   const bellyPokeRef = useRef<{ count: number; lastMs: number }>({
+    count: 0,
+    lastMs: 0,
+  });
+  const pawPokeRef = useRef<{ count: number; lastMs: number }>({
     count: 0,
     lastMs: 0,
   });
@@ -1278,21 +1350,21 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           "idle",
           "none",
           isDoubleTap
-            ? "胡须呼呼抖起来啦~ 别总拨弄本喵的胡子嘛喵！"
-            : "小胡须抖了抖~ 碰到胡须好痒痒呀喵~",
+            ? "胡须呼呼抖起来，三瓣嘴忍不住弯起偷笑啦喵~"
+            : "小胡须抖了抖，嘴角微微上扬微笑中喵~",
         );
       } else if (zone === "chin") {
         emitPlayfulReaction(
           "happy",
-          "wiggle",
+          "none",
           isDoubleTap
-            ? "咕噜咕噜~ 闭眼享受挠下巴中，别停呀喵 ♥"
-            : "呼噜呼噜…挠下巴最舒服了喵~ 再多挠一会儿嘛 ♥",
+            ? "咕噜咕噜~ 眯着眼享受挠下巴中，别停呀喵 ♥"
+            : "呼噜呼噜…挠下巴最舒服了，眯眼享受中喵 ♥",
         );
       } else if (zone === "ears") {
         emitPlayfulReaction(
           isDoubleTap ? "happy" : "shy",
-          "wiggle",
+          "none",
           isDoubleTap
             ? "耳朵要起飞啦喵~ 呼呼~ ✨"
             : "哎呀别捏我耳朵啦，痒痒的喵~ ✨",
@@ -1313,13 +1385,22 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                 : "叮铃~ 轻碰领口小铃铛，是在叫本喵吗喵？";
         emitPlayfulReaction("listening", "wiggle", neckLine);
       } else if (zone === "paws") {
-        emitPlayfulReaction(
-          isDoubleTap ? "surprised" : "shy",
-          "wiggle",
-          isDoubleTap
-            ? "啪叽甩开！爪爪刚舔干净不许一直摸喵~"
-            : "哎呀，轻点牵小肉垫嘛，会害羞的喵~",
-        );
+        const now = Date.now();
+        const prev = pawPokeRef.current;
+        const nextCount = now - prev.lastMs <= 7000 ? prev.count + 1 : 1;
+        if (nextCount >= 3) {
+          pawPokeRef.current = { count: 0, lastMs: 0 };
+          triggerWalkAway("好啦好啦老碰我爪爪，本喵慢悠悠走开躲一会儿喵~ 🐾");
+        } else {
+          pawPokeRef.current = { count: nextCount, lastMs: now };
+          emitPlayfulReaction(
+            "shy",
+            "none",
+            nextCount === 2
+              ? "悄悄把小肉垫缩起来啦…再一直碰爪爪本喵可要走开咯喵~"
+              : "哎呀，轻轻把小肉垫缩回去啦，别乱捏嘛喵~",
+          );
+        }
       } else if (zone === "hind_paws") {
         if (activeEdge?.side === "bottom") {
           setEdgePeek(null);
@@ -1329,13 +1410,22 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           setIsPerchedOnWindow(false);
           void tauriBridge.detachWindowPerch();
         }
-        emitPlayfulReaction(
-          "surprised",
-          "bounce",
-          isDoubleTap
-            ? "呀呼！后爪超敏感，本喵原地弹起三尺高啦喵！"
-            : "哇！戳到后爪吓得本喵原地起跳啦喵！",
-        );
+        const now = Date.now();
+        const prev = pawPokeRef.current;
+        const nextCount = now - prev.lastMs <= 7000 ? prev.count + 1 : 1;
+        if (nextCount >= 3) {
+          pawPokeRef.current = { count: 0, lastMs: 0 };
+          triggerWalkAway("呜哇老戳爪爪，本喵走远一点凉快去啦喵~ 🐾");
+        } else {
+          pawPokeRef.current = { count: nextCount, lastMs: now };
+          emitPlayfulReaction(
+            "surprised",
+            "bounce",
+            nextCount === 2
+              ? "呀呼！后爪超敏感，再戳本喵就要走开啦喵！"
+              : "哇！戳到后爪吓得本喵原地起跳啦喵！",
+          );
+        }
       } else if (zone === "belly") {
         const now = Date.now();
         const prev = bellyPokeRef.current;
@@ -1374,6 +1464,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       markUserInteraction,
       returnFromEdgePeek,
       triggerFlailEscapeAndPeek,
+      triggerWalkAway,
     ],
   );
 
@@ -1856,7 +1947,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const isSleepy = intentState.emotion === "sleepy";
   const [sleepStage, setSleepStage] = useState<SleepStage>("awake");
   const [sleepPhase, setSleepPhase] = useState<
-    "none" | "closing_eyes" | "undressing" | "waking_up"
+    "none" | "closing_eyes" | "undressing" | "settling" | "waking_up"
   >("none");
   const [deepSleepPose, setDeepSleepPose] = useState<DeepSleepPose>(() =>
     selectDeepSleepPose(),
@@ -1953,7 +2044,16 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }, 1550);
       sleepSeqTimersRef.current.push(tUndress);
 
-      // Stage 2: Smooth cross-fade into curled / loaf deep sleep
+      // Stage 2: Gentle crouch-and-tuck settling beat (650ms) before curling into deep sleep
+      const tSettle = window.setTimeout(() => {
+        if (!manualSleepActiveRef.current) {
+          return;
+        }
+        setSleepPhase("settling");
+      }, 2750);
+      sleepSeqTimersRef.current.push(tSettle);
+
+      // Stage 3: Smooth 420ms cross-fade into curled / loaf deep sleep
       const tDeep = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
@@ -1961,7 +2061,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setSleepPhase("none");
         setDeepSleepPose(selectDeepSleepPose());
         setSleepStage("deep");
-      }, 3050);
+      }, 3400);
       sleepSeqTimersRef.current.push(tDeep);
     }
   }, [
@@ -2130,11 +2230,21 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                 enabled: true,
                 reason: "edge_dock_confirm",
               });
-              emitPlayfulReaction(
-                "listening",
-                "none",
-                "好哒，已开启免打扰模式，本喵静音乖乖陪着你喵~",
-              );
+              if (edgePeekRef.current?.side === "bottom") {
+                setDeepSleepPose("loaf");
+                setSleepStage("deep");
+                emitPlayfulReaction(
+                  "sleepy",
+                  "none",
+                  "好哒，已开启免打扰模式，本喵闭眼趴好静音陪你喵~ 💤",
+                );
+              } else {
+                emitPlayfulReaction(
+                  "listening",
+                  "none",
+                  "好哒，已开启免打扰模式，本喵静音乖乖陪着你喵~",
+                );
+              }
             },
           },
           {
@@ -2240,11 +2350,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const lastSentRoamVxRef = useRef(0);
   const [roamUi, setRoamUi] = useState<{
     isWalking: boolean;
+    isRunning: boolean;
     facing: -1 | 1;
     walkPhaseRad: number;
     previewOffsetX: number;
   }>({
     isWalking: false,
+    isRunning: false,
     facing: 1,
     walkPhaseRad: 0,
     previewOffsetX: 0,
@@ -2343,9 +2455,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           dtSec * escapeSprintRef.current.cadenceRadPerSec;
         const sprintFacing = escapeSprintRef.current.facing;
         const sprintPhase = escapeSprintRef.current.phaseRad;
+        const sprintRunning = escapeSprintRef.current.isRunning;
         setRoamUi((prev) => ({
           ...prev,
           isWalking: true,
+          isRunning: sprintRunning,
           facing: sprintFacing,
           walkPhaseRad: sprintPhase,
         }));
@@ -2370,6 +2484,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           setRoamUi((prev) => ({
             ...prev,
             isWalking: true,
+            isRunning: false,
             facing: roamStateRef.current.facing,
             walkPhaseRad: next.walkPhaseRad,
           }));
@@ -2388,6 +2503,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             }
             return {
               isWalking: true,
+              isRunning: false,
               facing: roamStateRef.current.facing,
               walkPhaseRad: next.walkPhaseRad,
               previewOffsetX: Math.max(-96, Math.min(96, rawX)),
@@ -2400,10 +2516,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           void tauriBridge.setRoamVelocity(0);
         }
         setRoamUi((prev) =>
-          prev.isWalking || prev.walkPhaseRad !== 0
+          prev.isWalking || prev.isRunning || prev.walkPhaseRad !== 0
             ? {
                 ...prev,
                 isWalking: false,
+                isRunning: false,
                 facing: next.facing,
                 walkPhaseRad: 0,
               }
@@ -2798,6 +2915,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             edgePeek={edgePeek}
             costume={normalizeCostumeSettings(appSettings.costume)}
             isWalking={isFishTeaseMode ? fishChaseState.chasing : roamUi.isWalking}
+            isRunning={isFishTeaseMode ? fishChaseState.chasing : roamUi.isRunning}
             isPerched={isPerchedOnWindow}
             sleepStage={sleepStage}
             sleepPhase={sleepPhase}

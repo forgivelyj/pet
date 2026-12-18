@@ -482,7 +482,8 @@ export function getCowCatSprite(
   outfit: NativeOutfitId = "classic",
 ): CanvasImageSource | null {
   evictInactiveOutfits(outfit);
-  const key: PetSpriteKey = isBlinking && emotion === "idle" ? "blink" : emotion;
+  const key: PetSpriteKey =
+    isBlinking && (emotion === "idle" || emotion === "sleepy") ? "blink" : emotion;
 
   if (outfit !== "classic") {
     const spec = NATIVE_OUTFIT_URLS[outfit];

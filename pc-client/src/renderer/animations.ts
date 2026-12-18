@@ -256,8 +256,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 1.0,
     allowAutoBlink: true,
     allowIdleGaze: true,
-    eyeRgb: [125, 211, 252], // luminous sky cyan
-    glowRgb: [56, 189, 248],
+    eyeRgb: [230, 194, 110], // NOVA antique champagne gold
+    glowRgb: [212, 175, 55],
     blushRgb: [251, 113, 133],
   },
   happy: {
@@ -287,8 +287,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 0.99,
     allowAutoBlink: false,
     allowIdleGaze: false,
-    eyeRgb: [110, 231, 183], // warm mint-cyan joy
-    glowRgb: [52, 211, 153],
+    eyeRgb: [243, 213, 128], // warm radiant antique gold
+    glowRgb: [212, 175, 55],
     blushRgb: [251, 113, 133],
   },
   listening: {
@@ -318,8 +318,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 1.02,
     allowAutoBlink: true,
     allowIdleGaze: true,
-    eyeRgb: [56, 224, 255], // bright attentive aqua-cyan
-    glowRgb: [34, 211, 238],
+    eyeRgb: [236, 200, 118], // warm antique-gold listening ripples
+    glowRgb: [212, 175, 55],
     blushRgb: [251, 113, 133],
   },
   thinking: {
@@ -349,8 +349,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 1.01,
     allowAutoBlink: true,
     allowIdleGaze: false,
-    eyeRgb: [165, 180, 252], // thoughtful luminous periwinkle
-    glowRgb: [129, 140, 248],
+    eyeRgb: [246, 234, 204], // warm parchment ivory thinking dots
+    glowRgb: [212, 175, 55],
     blushRgb: [244, 114, 182],
   },
   sleepy: {
@@ -372,16 +372,16 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     blushStripeAlpha: 0.0,
     mouthStyle: "sleep_soft",
     mouthAlpha: 0.55,
-    breathSpeedRad: 1.05,
-    breathAmpY: 0.014,
-    breathAmpScale: 0.016,
-    restingOffsetY: 0.03,
-    restingScaleX: 1.01,
-    restingScaleY: 0.99,
+    breathSpeedRad: 0.85,
+    breathAmpY: 0.004,
+    breathAmpScale: 0.011,
+    restingOffsetY: 0.02,
+    restingScaleX: 1.006,
+    restingScaleY: 0.996,
     allowAutoBlink: true,
     allowIdleGaze: false,
-    eyeRgb: [147, 197, 253], // soft calm sleepy blue
-    glowRgb: [99, 102, 241],
+    eyeRgb: [243, 213, 128], // warm champagne-gold Zzz & sleepy aura
+    glowRgb: [186, 148, 56],
     blushRgb: [244, 114, 182],
   },
   dizzy: {
@@ -411,8 +411,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 1.0,
     allowAutoBlink: false,
     allowIdleGaze: false,
-    eyeRgb: [253, 224, 71], // vivid dizzy amber-gold
-    glowRgb: [251, 191, 36],
+    eyeRgb: [243, 213, 128], // warm antique amber-gold dizzy stars
+    glowRgb: [212, 175, 55],
     blushRgb: [251, 146, 60],
   },
   surprised: {
@@ -442,8 +442,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 1.05,
     allowAutoBlink: true,
     allowIdleGaze: false,
-    eyeRgb: [186, 230, 253], // crisp luminous ice-white cyan
-    glowRgb: [96, 165, 250],
+    eyeRgb: [224, 106, 98], // warm crimson-coral matching cat red velvet collar (surprised !!!)
+    glowRgb: [212, 175, 55],
     blushRgb: [251, 113, 133],
   },
   shy: {
@@ -473,8 +473,8 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     restingScaleY: 0.98,
     allowAutoBlink: true,
     allowIdleGaze: false,
-    eyeRgb: [249, 168, 212], // warm rosy pastel pink-cyan
-    glowRgb: [244, 114, 182],
+    eyeRgb: [232, 148, 156], // soft antique rose
+    glowRgb: [212, 175, 55],
     blushRgb: [251, 113, 133],
   },
 };
