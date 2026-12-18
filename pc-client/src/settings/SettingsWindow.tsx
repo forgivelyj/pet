@@ -6,6 +6,7 @@
  * card clipping, no duplicate titlebar, sticky footer actions, and clean tabs.
  */
 
+import packageJson from "../../package.json";
 import {
   useCallback,
   useEffect,
@@ -703,6 +704,7 @@ export function SettingsWindow({
             aria-hidden="true"
           />
           <span>
+            {`v${packageJson.version} · `}
             {savedNotice
               ? "已保存并实时生效"
               : hasApiKey

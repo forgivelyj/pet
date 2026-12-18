@@ -113,10 +113,15 @@ jobs:
           prerelease: false
           args: ${{ matrix.tauri_args }}
 
+      - name: Read app version
+        id: app_version
+        shell: bash
+        run: echo "version=$(node -p "require('./pc-client/package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ai-desktop-pet-${{ matrix.label }}
+          name: ai-desktop-pet-v${{ steps.app_version.outputs.version }}-${{ matrix.label }}
           path: |
             pc-client/src-tauri/target/**/release/bundle/msi/*.msi
             pc-client/src-tauri/target/**/release/bundle/nsis/*.exe
