@@ -2099,16 +2099,16 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         idle_seconds: 900,
       });
 
-      // Stage 0: Eyes close gradually bit by bit (idle -> sleepy/yawn -> blink)
+      // Stage 0: Calmly close eyes in place (zero squash/head-drop)
       setSleepStage("drowsy");
       setSleepPhase("closing_eyes");
       emitPlayfulReaction(
         "sleepy",
         "none",
-        "哈欠~ 眼皮一点点变沉啦，本喵准备睡一会儿喵~",
+        "哈欠~ 本喵准备闭眼睡一会儿啦喵~",
       );
 
-      // Stage 1: Speak about taking off outfit + cozy transition wiggle, and actually remove clothes
+      // Stage 1: Quietly tuck away outfit (if dressed) while eyes stay peacefully closed
       const isDressed = resolveCostumePreset(appSettings.costume) !== "classic";
       const tUndress = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
@@ -2117,9 +2117,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setSleepPhase("undressing");
         emitPlayfulReaction(
           "sleepy",
-          "wiggle",
+          "none",
           isDressed
-            ? "先把礼服和帽子脱下来收好，舒舒服服趴下睡一觉喵~ 💤"
+            ? "先把礼服收好，舒舒服服趴下睡一觉喵~ 💤"
             : "找个暖和的姿势蜷起来，舒舒服服睡一觉喵~ 💤",
         );
         if (isDressed) {
@@ -2131,22 +2131,22 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               ...appSettings,
               costume: { ...COSTUME_PRESETS.classic },
             });
-          }, 550);
+          }, 420);
           sleepSeqTimersRef.current.push(tStrip);
         }
-      }, 1750);
+      }, 1450);
       sleepSeqTimersRef.current.push(tUndress);
 
-      // Stage 2: Dedicated hand-painted crouch-and-tuck pose (sleep_crouch.webp, 750ms) before deep sleep
+      // Stage 2: Slow transition into crouch-and-tuck pose (sleep_crouch.webp, held 1450ms)
       const tSettle = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
         }
         setSleepPhase("settling");
-      }, 2900);
+      }, isDressed ? 2550 : 2150);
       sleepSeqTimersRef.current.push(tSettle);
 
-      // Stage 3: Smooth cross-fade into curled / loaf deep sleep
+      // Stage 3: Extra-slow, gentle transition from crouch -> lying deep sleep
       const tDeep = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
@@ -2154,7 +2154,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setSleepPhase("none");
         setDeepSleepPose(selectDeepSleepPose());
         setSleepStage("deep");
-      }, 3650);
+      }, isDressed ? 4000 : 3600);
       sleepSeqTimersRef.current.push(tDeep);
     }
   }, [
@@ -2256,7 +2256,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     }
     const shiftTimer = window.setInterval(() => {
       setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
-    }, 30_000);
+    }, 45_000);
     return () => {
       window.clearInterval(shiftTimer);
     };

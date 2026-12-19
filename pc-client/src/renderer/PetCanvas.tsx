@@ -1148,6 +1148,7 @@ function drawPetFrame(
     whiskerTwitchSec: number;
     drowsyEyelidProgress: number;
     isClosingEyes?: boolean;
+    inSleepTransition?: boolean;
     isBlinking?: boolean;
     undressShimmerSec: number;
     wakeStretchSec: number;
@@ -1302,13 +1303,7 @@ function drawPetFrame(
   // Gentle nose-scrunch recoil ("皱鼻子"), Moon-mode undress wiggle, and cozy wake-up stretch
   const noseNorm = clamp(options.noseScrunchSec / 0.65, 0, 1);
   const noseLiftY = noseNorm > 0 ? -Math.sin((1 - noseNorm) * Math.PI) * 3.0 : 0;
-  const undressNorm = clamp(options.undressShimmerSec / 0.95, 0, 1);
-  const undressSwayRad =
-    undressNorm > 0
-      ? Math.sin((1 - undressNorm) * Math.PI * 5.0) *
-        Math.sin((1 - undressNorm) * Math.PI) *
-        0.07
-      : 0;
+  const undressSwayRad = 0;
   // Hand-painted sleep_settle.webp & wake_stretch.webp handle sleep/wake poses natively (no rubber squash/stretch)
   const wakeStretchScaleX = 1;
   const wakeStretchScaleY = 1;
@@ -1333,14 +1328,15 @@ function drawPetFrame(
     poseTransOffsetY = -ptPulse * 2.6;
   }
 
-  // Dedicated ultra-calm lying ribcage breath in deep sleep (zero vertical bounce, zero head tilt/wobble)
+  // Dedicated ultra-calm ribcage breath during sleep entry & deep sleep (never squashes the cat)
   const isDeepSleepMode = options.costumeMode === "deep_sleep";
-  const effectiveBodyScaleX = isDeepSleepMode ? 1 + body.breathWave * 0.004 : body.scaleX;
-  const effectiveBodyScaleY = isDeepSleepMode ? 1 + body.breathWave * 0.009 : body.scaleY;
-  const effectiveBodyOffsetX = isDeepSleepMode ? 0 : body.offsetX * g.bodyW;
-  const effectiveBodyOffsetY = isDeepSleepMode ? 0 : body.offsetY * g.bodyH;
-  const effectiveBodyRotationRad = isDeepSleepMode ? 0 : body.rotationRad;
-  const effectiveIdleTiltRad = isDeepSleepMode ? 0 : options.idleTiltRad;
+  const isCalmSleep = isDeepSleepMode || Boolean(options.inSleepTransition);
+  const effectiveBodyScaleX = isCalmSleep ? 1 + body.breathWave * 0.004 : body.scaleX;
+  const effectiveBodyScaleY = isCalmSleep ? 1 + body.breathWave * 0.009 : body.scaleY;
+  const effectiveBodyOffsetX = isCalmSleep ? 0 : body.offsetX * g.bodyW;
+  const effectiveBodyOffsetY = isCalmSleep ? 0 : body.offsetY * g.bodyH;
+  const effectiveBodyRotationRad = isCalmSleep ? 0 : body.rotationRad;
+  const effectiveIdleTiltRad = isCalmSleep ? 0 : options.idleTiltRad;
 
   // Anchor breathing scale near the paws (or belly cushion in deep sleep) so the cat stays grounded
   const finalScaleX =
@@ -3392,12 +3388,16 @@ export function PetCanvas({
           activeSprite = nextSprite;
           blendProgress = 0;
           blendDurationSec = usingDeepSleepSprite
-            ? 0.62
-            : sleepCrouchSprite !== null || wakeStretchSprite !== null
-              ? 0.42
-              : isMajorPoseTransition
-                ? 0.34
-                : 0.18;
+            ? 1.15
+            : sleepCrouchSprite !== null
+              ? 0.78
+              : wakeStretchSprite !== null
+                ? 0.52
+                : inSleepChoreography
+                  ? 0.45
+                  : isMajorPoseTransition
+                    ? 0.34
+                    : 0.18;
         }
         activeEmotion = effectiveEmotion;
       } else if (activeEmotion === null && nextSprite) {
@@ -3545,6 +3545,7 @@ export function PetCanvas({
         whiskerTwitchSec: whiskerTwitchRef.current,
         drowsyEyelidProgress: drowsyEyelidProgressRef.current,
         isClosingEyes: opts.sleepPhase === "closing_eyes",
+        inSleepTransition: inSleepChoreography,
         isBlinking,
         undressShimmerSec: undressShimmerRef.current,
         wakeStretchSec: wakeStretchRef.current,
