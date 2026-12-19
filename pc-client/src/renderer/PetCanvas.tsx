@@ -1406,8 +1406,13 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. 2D Layered chibi cat — balanced scale so sitting matches lifted/perched proportions
-    const poseScaleFactor = options.costumeMode === "sitting" ? 0.80 : 0.92;
+    // 2s-b. 2D Layered chibi cat — balanced scale so sitting, perched, and lifted proportions match
+    const poseScaleFactor =
+      options.costumeMode === "sitting"
+        ? 0.80
+        : options.costumeMode === "perch"
+          ? 0.98
+          : 0.92;
     const spriteSize = g.unit * poseScaleFactor;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
@@ -2177,85 +2182,6 @@ function drawPetFrame(
       ctx.beginPath();
       ctx.arc(tailX + 4.2, tailY - 2.0, 9.0, -Math.PI * 0.32, Math.PI * 0.28);
       ctx.stroke();
-      ctx.restore();
-    }
-    // Layer 6d: Vintage antique-gold Cat Teaser Wand ("逗猫棒") dangling playfully in front of the cat
-    if (options.isFishTeaseMode) {
-      ctx.save();
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      const sway = Math.sin(frame.timeSec * 5.8);
-      const bob = Math.cos(frame.timeSec * 4.2) * 3.5;
-      const tipX = drawX + spriteSize * 0.96;
-      const tipY = drawY + spriteSize * 0.14 + bob * 0.4;
-      const rodStartX = tipX + spriteSize * 0.24;
-      const rodStartY = drawY - spriteSize * 0.08;
-      const charmX = tipX - spriteSize * 0.04 + sway * 7.5;
-      const charmY = tipY + spriteSize * 0.30 + Math.abs(sway) * 2.5 + bob;
-
-      // 1) Slender curved antique-gold wand rod
-      ctx.strokeStyle = "#d4af37";
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(rodStartX, rodStartY);
-      ctx.quadraticCurveTo(tipX + spriteSize * 0.12, tipY - spriteSize * 0.04, tipX, tipY);
-      ctx.stroke();
-
-      // 2) Delicate swaying ivory silk string
-      ctx.strokeStyle = "rgba(246, 239, 226, 0.85)";
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(tipX, tipY);
-      ctx.quadraticCurveTo(
-        (tipX + charmX) * 0.5 + sway * 4.0,
-        (tipY + charmY) * 0.5,
-        charmX,
-        charmY - 6,
-      );
-      ctx.stroke();
-
-      // 3) Tiny crimson ribbon flutter & golden bell above the fish lure
-      ctx.strokeStyle = "#b91c1c";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(charmX, charmY - 6);
-      ctx.quadraticCurveTo(charmX + 5 + sway * 3, charmY - 10, charmX + 9 + sway * 4, charmY - 5);
-      ctx.stroke();
-
-      ctx.fillStyle = "#f3d580";
-      ctx.beginPath();
-      ctx.arc(charmX, charmY - 5, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4) Dangling antique-gold dried-fish charm
-      ctx.save();
-      ctx.translate(charmX, charmY + 3);
-      ctx.rotate(-0.22 + sway * 0.28);
-      ctx.fillStyle = "#f3d580";
-      ctx.strokeStyle = "#7c5816";
-      ctx.lineWidth = 1.1;
-      // Fish body
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 7.5, 4.0, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Fish tail fin
-      ctx.beginPath();
-      ctx.moveTo(6.5, 0);
-      ctx.lineTo(11.5, -3.8);
-      ctx.lineTo(10.2, 0);
-      ctx.lineTo(11.5, 3.8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Tiny eye
-      ctx.fillStyle = "#3b270b";
-      ctx.beginPath();
-      ctx.arc(-3.2, -0.7, 1.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
       ctx.restore();
     }
     ctx.restore();

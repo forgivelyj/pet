@@ -1541,18 +1541,61 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     emitPlayfulReaction("shy", "wiggle", "呼噜呼噜~ 铲屎官手法真好喵 ♥");
   }, [emitPlayfulReaction, markUserInteraction]);
 
+  const fishFeedStreakRef = useRef<{ count: number; lastMs: number }>({
+    count: 0,
+    lastMs: 0,
+  });
+
   const handleFeedFish = useCallback(() => {
     markUserInteraction();
     setContextMenu(null);
+
+    const now = Date.now();
+    const isUpsetOrHiding =
+      bellyPokeRef.current.count > 0 ||
+      pawPokeRef.current.count > 0 ||
+      intentStateRef.current.emotion === "surprised" ||
+      intentStateRef.current.emotion === "dizzy" ||
+      (edgePeekRef.current !== null && edgePeekRef.current.side !== "bottom");
+
+    if (isUpsetOrHiding) {
+      bellyPokeRef.current = { count: 0, lastMs: 0 };
+      pawPokeRef.current = { count: 0, lastMs: 0 };
+      fishFeedStreakRef.current = { count: 1, lastMs: now };
+      setFeedTriggerKey((k) => k + 1);
+      if (edgePeekRef.current !== null && edgePeekRef.current.side !== "bottom") {
+        returnFromEdgePeek(true);
+      }
+      emitPlayfulReaction(
+        "happy",
+        "bounce",
+        "哼…看在小鱼干的面子上，勉强原谅你啦喵！🐟♥",
+      );
+      return;
+    }
+
+    const prev = fishFeedStreakRef.current;
+    const nextCount = now - prev.lastMs < 28_000 ? prev.count + 1 : 1;
+    fishFeedStreakRef.current = { count: nextCount, lastMs: now };
+
+    if (nextCount >= 4) {
+      emitPlayfulReaction(
+        "sleepy",
+        "wiggle",
+        "嗝~ 肚子圆鼓鼓真的吃不下啦，过一会儿再喂我喵~ 🐟💤",
+      );
+      return;
+    }
+
     setFeedTriggerKey((k) => k + 1);
-    const lines = [
-      "咔嚓咔嚓~ 小鱼干真香喵！🐟",
-      "谢谢铲屎官投喂！亲密度 +1 ♥",
-      "好吃到耳朵起飞~ 再来一条喵！🐟",
-    ];
-    const line = lines[Math.floor(Math.random() * lines.length)] ?? lines[0];
-    emitPlayfulReaction("happy", "bounce", line);
-  }, [emitPlayfulReaction, markUserInteraction]);
+    if (nextCount === 1) {
+      emitPlayfulReaction("happy", "bounce", "咔嚓咔嚓~ 小鱼干真香喵！🐟");
+    } else if (nextCount === 2) {
+      emitPlayfulReaction("happy", "wiggle", "吃得眯起眼啦，好满足~ 还要再来一条吗？🐟♥");
+    } else {
+      emitPlayfulReaction("shy", "bounce", "三条小鱼干下肚，肚子圆鼓鼓的真幸福喵~ ✨");
+    }
+  }, [emitPlayfulReaction, markUserInteraction, returnFromEdgePeek]);
 
   const [isFishTeaseMode, setIsFishTeaseMode] = useState(false);
   const [fishChaseState, setFishChaseState] = useState<{
@@ -2720,9 +2763,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               triggerFlailEscapeAndPeek("nearest");
             } else if (dragPoseRef.current === "pout") {
               emitPlayfulReaction(
-                "shy",
-                "none",
-                "唔…刚才被你抱住有点害羞，下次记得轻一点喵~",
+                "idle",
+                "wiggle",
+                "哼，算你识相放我下来了，下次抱之前要先打招呼喵！",
               );
             } else {
               emitPlayfulReaction("happy", "bounce", "安全着陆喵~ 🐾");
