@@ -29,6 +29,7 @@ import {
   listSystemVoices,
   type SystemVoiceOption,
 } from "../ws/localVoice";
+import { tauriBridge } from "../platform/tauriBridge";
 
 export interface SettingsWindowProps {
   settings: PetAppSettings;
@@ -79,33 +80,33 @@ const GESTURE_GUIDE: ReadonlyArray<{
 }> = [
   {
     icon: "✦",
-    title: "摸头 / 戳耳朵 / 身体",
-    desc: "摸头飘爱心、戳耳抖耳、戳尾甩尾、戳爪甩爪，连戳肚子三次会护肚逃跑",
+    title: "面部与身体互动",
+    desc: "摸额头/挠下巴闭眼享受、点单眼眨眼、点鼻子皱鼻、点嘴巴胡须微动、戳耳朵背耳抖动、点铃铛/领口叮铃响、摸背呼噜摇尾",
   },
   {
     icon: "✦",
-    title: "投喂与拖放",
-    desc: "底栏一键投喂小鱼干触发抖耳欢呼；也可直接拖入代码/图片/文档给猫看",
+    title: "爪子、尾巴与肚子",
+    desc: "戳前爪缩爪（连戳 3 次嫌弃走开）、戳后爪原地蹦起、戳尾巴甩尾、连戳肚子 3 次护肚逃跑并在屏边探头",
+  },
+  {
+    icon: "✦",
+    title: "逗猫棒与文件拖放",
+    desc: "底栏一键开启「逗猫棒」（慢挥小步走、快挥加速跑追着玩）；也可直接拖入代码/图片/文档给猫咪点评",
   },
   {
     icon: "✦",
     title: "情境拎起与摇晃",
-    desc: "走动时拎后颈、正面拎起傲娇或张牙舞爪逃跑探头，快速摇晃触发蚊香眼",
+    desc: "坐姿拎上半身傲娇抱起、拎下半身张牙舞爪；行走或趴着时拖动拎后颈皮；快速摇晃触发蚊香眼",
   },
   {
     icon: "✦",
-    title: "屏底扒边 & 左右探头",
-    desc: "拖至屏幕底部双爪扒边张望、拖至左右屏边探头，并可一键开启免打扰",
+    title: "四边贴边 & 窗口趴伏",
+    desc: "拖到窗口顶部或屏幕底边乖巧趴着；深拖底边过眼睛位置→底边探头；拖到屏幕顶边→倒挂观察；左右屏边→侧边探头；双击或拖回桌面复原",
   },
   {
     icon: "✦",
-    title: "窗口边缘趴伏",
-    desc: "拖到非全屏窗口顶部边缘松手，前爪自然搭在窗口上沿安静陪伴",
-  },
-  {
-    icon: "✦",
-    title: "换装 & 小憩",
-    desc: "底栏点击服装图标切换原版 / 绅士 / 淑女；一键小憩·免打扰，5 分钟无互动自动入睡",
+    title: "对话、换装、睡眠与退出",
+    desc: "底栏一键文字/语音对话、换装（原版/绅士/淑女）与月亮小憩勿扰；可在设置页底部或系统托盘右键随时退出桌宠",
   },
 ];
 
@@ -729,6 +730,14 @@ export function SettingsWindow({
           </button>
           <button type="button" className="settings-btn" onClick={onClose}>
             关闭
+          </button>
+          <button
+            type="button"
+            className="settings-btn is-danger"
+            title="退出 AI Desktop Pet 桌宠程序"
+            onClick={() => void tauriBridge.quitApp()}
+          >
+            退出桌宠
           </button>
         </div>
       </footer>

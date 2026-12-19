@@ -1914,6 +1914,7 @@ pub fn run() {
             set_always_on_top,
             open_settings_window,
             close_settings_window,
+            quit_app,
             broadcast_settings_updated,
             llm_chat_completion,
             tts_edge_synthesize,
@@ -1921,6 +1922,12 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Desktop Pet Tauri application");
+}
+
+/// Gracefully exits the entire desktop pet application (invoked from Settings window).
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[cfg(test)]

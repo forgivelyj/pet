@@ -1148,6 +1148,7 @@ function drawPetFrame(
     whiskerTwitchSec: number;
     drowsyEyelidProgress: number;
     isClosingEyes?: boolean;
+    isBlinking?: boolean;
     undressShimmerSec: number;
     wakeStretchSec: number;
     settleProgress: number;
@@ -1792,7 +1793,7 @@ function drawPetFrame(
         ctx.restore();
 
         for (const ear of earDefs) {
-          const rot = ear.side * earFlapWave * 0.085;
+          const rot = ear.side * earFlapWave * (isPerchEars ? 0.135 : 0.085);
           ctx.save();
           ctx.shadowBlur = 0;
           ctx.shadowOffsetY = 0;
@@ -1809,6 +1810,45 @@ function drawPetFrame(
         // Hand-painted ears_back.webp, paws_tuck.webp, and standard poses render cleanly without cutouts
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
       }
+    }
+
+    // Layer 5b: Natural blink while perched on a window or screen bottom edge
+    if (
+      options.costumeMode === "perch" &&
+      options.isBlinking &&
+      !options.isClosingEyes &&
+      !options.isDragging
+    ) {
+      const perchEyes = [
+        { nx: 0.240, ny: 0.433, rx: 0.048, ry: 0.042 },
+        { nx: 0.434, ny: 0.434, rx: 0.048, ry: 0.042 },
+      ] as const;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      for (const eye of perchEyes) {
+        const ex = drawX + spriteSize * eye.nx;
+        const ey = drawY + spriteSize * eye.ny;
+        const rx = spriteSize * eye.rx;
+        const ry = spriteSize * eye.ry;
+        const lidGrad = ctx.createRadialGradient(ex, ey - ry * 0.25, rx * 0.12, ex, ey, rx * 1.15);
+        lidGrad.addColorStop(0, "rgba(62, 53, 46, 0.96)");
+        lidGrad.addColorStop(0.72, "rgba(70, 61, 53, 0.92)");
+        lidGrad.addColorStop(1, "rgba(70, 61, 53, 0)");
+        ctx.fillStyle = lidGrad;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, rx * 1.12, ry * 1.05, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#1f1916";
+        ctx.lineWidth = Math.max(1.5, spriteSize * 0.013);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(ex - rx * 0.78, ey + ry * 0.08);
+        ctx.quadraticCurveTo(ex, ey + ry * 0.42, ex + rx * 0.78, ey + ry * 0.08);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // Layer 6: Subtle specular glint + localized bell-ring jingle ("只动铃铛不动身子")
@@ -1881,15 +1921,12 @@ function drawPetFrame(
       ctx.restore();
     }
 
+    // Only shine brightly when the bell itself is rung (never triggered by ear clicks / listening emotion)
     const bellSparkle =
-      !hasNeckwear &&
-      (bellRingEnv > 0.04 ||
-        options.isWalking ||
-        frame.emotion === "happy" ||
-        frame.emotion === "listening")
-        ? Math.max(bellRingEnv * 1.15, 0.45 + 0.55 * Math.sin(frame.timeSec * 7.5))
+      !hasNeckwear && (bellRingEnv > 0.04 || options.isWalking)
+        ? Math.max(bellRingEnv * 1.15, 0.35 + 0.35 * Math.sin(frame.timeSec * 6.5))
         : !hasNeckwear
-          ? Math.max(0, Math.sin(frame.timeSec * 1.4) - 0.85) * 4.5
+          ? Math.max(0, Math.sin(frame.timeSec * 1.1) - 0.9) * 3.5
           : 0;
     if (bellSparkle > 0.08) {
       ctx.shadowBlur = 0;
@@ -3098,14 +3135,19 @@ export function PetCanvas({
           microTimerSec += dtSec;
           if (microTimerSec >= nextMicroBehaviorSec) {
             microTimerSec = 0;
-            nextMicroBehaviorSec = 28 + Math.random() * 22;
+            const isPerchIdle = opts.isPerched || opts.edgePeek?.side === "bottom";
+            nextMicroBehaviorSec = isPerchIdle
+              ? 12 + Math.random() * 12
+              : 20 + Math.random() * 18;
             activeMicroDir = Math.random() < 0.5 ? -1 : 1;
             const roll = Math.random();
-            if (roll < 0.38) {
+            if (isPerchIdle ? roll < 0.45 : roll < 0.28) {
+              earFlutterRef.current = 0.64;
+            } else if (roll < 0.62) {
               activeMicroKind = "look_around";
               activeMicroAgeSec = 0;
               activeMicroDurationSec = 2.2;
-            } else if (roll < 0.72) {
+            } else if (roll < 0.84) {
               activeMicroKind = "head_tilt";
               activeMicroAgeSec = 0;
               activeMicroDurationSec = 1.8;
@@ -3503,6 +3545,7 @@ export function PetCanvas({
         whiskerTwitchSec: whiskerTwitchRef.current,
         drowsyEyelidProgress: drowsyEyelidProgressRef.current,
         isClosingEyes: opts.sleepPhase === "closing_eyes",
+        isBlinking,
         undressShimmerSec: undressShimmerRef.current,
         wakeStretchSec: wakeStretchRef.current,
         settleProgress,

@@ -1276,6 +1276,18 @@ body.fish-tease-cursor .pet-canvas {
   background: linear-gradient(135deg, #ebd076, #cfa83a);
 }
 
+.settings-btn.is-danger {
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.22);
+}
+
+.settings-btn.is-danger:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(153, 27, 27, 0.38);
+  color: #fecaca;
+}
+
 .settings-toggle {
   display: inline-flex;
   align-items: center;

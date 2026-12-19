@@ -578,6 +578,20 @@ export async function setFishTeaseMode(enabled: boolean): Promise<void> {
   }
 }
 
+/** Gracefully exits the entire desktop pet application in Tauri runtime. */
+export async function quitApp(): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.close();
+    return;
+  }
+  try {
+    const { invoke } = await loadCoreModule();
+    await invoke("quit_app");
+  } catch {
+    // ignore
+  }
+}
+
 export const tauriBridge = {
   isTauriRuntime,
   setClickThrough,
@@ -596,6 +610,7 @@ export const tauriBridge = {
   setAlwaysOnTop,
   openSettingsWindow,
   closeSettingsWindow,
+  quitApp,
   broadcastSettingsUpdated,
   listenPlatformEvent,
   listenDndChanged,
