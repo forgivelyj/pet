@@ -1593,7 +1593,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     } else if (nextCount === 2) {
       emitPlayfulReaction("happy", "wiggle", "吃得眯起眼啦，好满足~ 还要再来一条吗？🐟♥");
     } else {
-      emitPlayfulReaction("shy", "bounce", "三条小鱼干下肚，肚子圆鼓鼓的真幸福喵~ ✨");
+      emitPlayfulReaction("happy", "bounce", "三条小鱼干下肚，肚子圆鼓鼓的真幸福喵~ ✨");
     }
   }, [emitPlayfulReaction, markUserInteraction, returnFromEdgePeek]);
 
