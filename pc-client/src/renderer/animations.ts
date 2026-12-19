@@ -518,7 +518,7 @@ export function evaluateActionTransform(
 
   switch (action) {
     case "nod": {
-      // Smooth affirmative dip with soft second micro-nod & cubic settle.
+      // Head-only affirmative nod — keep the body completely still.
       let dip = 0;
       if (p < 0.42) {
         const u = p / 0.42;
@@ -530,15 +530,12 @@ export function evaluateActionTransform(
         const u = (p - 0.78) / 0.22;
         dip = -0.06 * Math.sin(u * Math.PI) * (1 - easeOutCubic(u));
       }
-      const offsetY = dip * 0.105;
-      const scaleY = 1 - dip * 0.065;
-      const scaleX = 1 + dip * 0.045;
       return {
         offsetX: 0,
-        offsetY,
+        offsetY: 0,
         rotationRad: 0,
-        scaleX,
-        scaleY,
+        scaleX: 1,
+        scaleY: 1,
         headPitchRad: dip * 0.34,
         headYawRad: 0,
         lidClosureOverride: 0,
@@ -618,15 +615,15 @@ export function evaluateActionTransform(
     }
 
     case "wiggle": {
-      // Gentle affectionate nuzzle sway (single calm tilt, zero rapid shaking or rubbery squash).
+      // Head-only gentle affectionate nuzzle tilt — keep the body completely still.
       const fadeIn = easeOutCubic(Math.min(1, p / 0.24));
       const fadeOut = 1 - easeInOutCubic(Math.max(0, (p - 0.62) / 0.38));
       const env = fadeIn * fadeOut;
       const sway = Math.sin(p * Math.PI * 2.0) * env;
       return {
-        offsetX: sway * 0.025,
+        offsetX: 0,
         offsetY: 0,
-        rotationRad: sway * 0.055,
+        rotationRad: 0,
         scaleX: 1,
         scaleY: 1,
         headPitchRad: -0.03 * env,

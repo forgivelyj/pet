@@ -2292,18 +2292,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     interactionTick,
   ]);
 
-  // 6b-2. Two-stage passive sleep progression: Stage 1 sitting drowsy -> Stage 2 lying deep sleep
-  useEffect(() => {
-    if (sleepStage !== "deep") {
-      return;
-    }
-    const shiftTimer = window.setInterval(() => {
-      setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
-    }, 45_000);
-    return () => {
-      window.clearInterval(shiftTimer);
-    };
-  }, [sleepStage]);
+  // 6b-2. Keep the chosen deep-sleep pose calm and steady until woken (no continuous pose switching)
 
   useEffect(() => {
     if (intentState.emotion !== "sleepy" || noseSquintActiveRef.current) {

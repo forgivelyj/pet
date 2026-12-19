@@ -729,7 +729,7 @@ export function SettingsWindow({
             保存设置
           </button>
           <button type="button" className="settings-btn" onClick={onClose}>
-            关闭
+            关闭设置
           </button>
           <button
             type="button"

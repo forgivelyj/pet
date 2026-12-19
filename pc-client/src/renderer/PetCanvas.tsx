@@ -378,8 +378,8 @@ export function hitTestPetCharacter(
   let zone: PetBodyZone | null = null;
   if (inSpriteBounds || inHeadRegion || inCollar) {
     if (isPerchPose) {
-      // Dedicated normalized coordinates matching perch.webp (drawn at 1.02 * g.unit)
-      const perchSpriteSize = g.unit * 1.02;
+      // Dedicated normalized coordinates matching perch.webp (drawn at 1.03 * g.unit)
+      const perchSpriteSize = g.unit * 1.03;
       const pnx = (lx * facingDir) / perchSpriteSize + 0.5;
       const pny = ly / perchSpriteSize + 0.49;
 
@@ -840,6 +840,7 @@ function drawEmotionEffects(
   ctx: CanvasRenderingContext2D,
   frame: PetRenderFrame,
   g: PetGeometry,
+  opts?: { suppressZzz?: boolean },
 ): void {
   const { effects, palette } = frame;
 
@@ -866,8 +867,8 @@ function drawEmotionEffects(
     ctx.restore();
   }
 
-  // 3. Sleepy floating Zzz glyphs rising gently from top-right
-  if (effects.zzzAlpha > 0.02) {
+  // 3. Sleepy floating Zzz glyphs rising gently from top-right (only when eyes are closed)
+  if (!opts?.suppressZzz && effects.zzzAlpha > 0.02) {
     ctx.save();
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1157,6 +1158,8 @@ function drawPetFrame(
     poseTransitionProgress: number;
     isFishTeaseMode?: boolean;
     isBottomEdgePeek?: boolean;
+    isSleepLoaf?: boolean;
+    isSleepCrouch?: boolean;
     rotateSprite180?: boolean;
     hideGroundShadow?: boolean;
     sprite: CanvasImageSource | null;
@@ -1406,15 +1409,21 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. 2D Layered chibi cat — balanced scale across sitting, perched, sleeping, walking & lifted poses
+    // 2s-b. 2D Layered chibi cat — head-width-matched scale across sitting, perched, sleeping, edge-peek, walking & lifted poses
     const poseScaleFactor =
       options.costumeMode === "sitting"
-        ? 0.82
+        ? options.isSleepCrouch
+          ? 0.85
+          : 0.83
         : options.costumeMode === "perch"
-          ? 1.02
+          ? 1.03
           : options.costumeMode === "deep_sleep"
-            ? 0.96
-            : 0.92;
+            ? options.isSleepLoaf
+              ? 1.12
+              : 1.02
+            : options.costumeMode === "edge_peek"
+              ? 0.86
+              : 0.96;
     const spriteSize = g.unit * poseScaleFactor;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;
@@ -2206,8 +2215,12 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-d. Floating emotion micro-effects (Zzz, thinking dots, dizzy stars, listening waves)
-    drawEmotionEffects(ctx, frame, g);
+    // 2s-d. Floating emotion micro-effects (Zzz only when eyes are closed; never in wide-eyed hanging/perch/peek)
+    const eyesClosedForSleep =
+      isDeepSleepMode ||
+      (options.costumeMode === "sitting" &&
+        (options.drowsyEyelidProgress >= 0.72 || Boolean(options.isBlinking)));
+    drawEmotionEffects(ctx, frame, g, { suppressZzz: !eyesClosedForSleep });
 
     // 2s-e. Subtle quiet-mode badge when dndMode is active (omitted in deep sleep where Zzz suffices)
     if (options.dndMode && !isDeepSleepMode) {
@@ -2807,9 +2820,22 @@ export function PetCanvas({
       lastActionKeyRef.current = actionTriggerKey;
       if (action !== "none") {
         controller.triggerAction(action);
+        if (action === "nod") {
+          if (isPerched) {
+            earFlutterRef.current = 0.55;
+          } else {
+            headPatRef.current = 0.65;
+          }
+        } else if (action === "wiggle") {
+          if (isPerched) {
+            earFlutterRef.current = 0.55;
+          } else {
+            curiousTiltRef.current = 0.72;
+          }
+        }
       }
     }
-  }, [action, actionTriggerKey, controller]);
+  }, [action, actionTriggerKey, controller, isPerched]);
 
   const earFlutterRef = useRef<number>(0);
   const tailFlickRef = useRef<number>(0);
@@ -3482,6 +3508,8 @@ export function PetCanvas({
         poseTransitionProgress,
         isFishTeaseMode: opts.isFishTeaseMode,
         isBottomEdgePeek,
+        isSleepLoaf: usingDeepSleepSprite && opts.deepSleepPose === "loaf",
+        isSleepCrouch: sleepCrouchSprite !== null,
         rotateSprite180: isBottomPeekHead,
         hideGroundShadow: isVerticalEdgePeek || isSideEdgePeek,
         sprite: nextSprite ?? activeSprite,
