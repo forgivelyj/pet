@@ -112,9 +112,33 @@ pub fn format_edge_pitch(pitch: f32) -> String {
     }
 }
 
+/// Strips Unicode emojis, pictographs, dingbats, variation selectors, ZWJ, and decorative symbols
+/// so Edge / OpenAI TTS engines never read emoji names ("爪印", "闪光", "爱心") aloud.
+pub fn strip_emojis_for_speech(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        let cp = ch as u32;
+        let is_emoji_or_symbol = matches!(
+            cp,
+            0x200D          // ZWJ
+            | 0x20E3        // Combining Enclosing Keycap
+            | 0xFE00..=0xFE0F // Variation Selectors
+            | 0x2300..=0x23FF // Misc Technical (watches, hourglass, etc.)
+            | 0x2600..=0x27BF // Misc Symbols & Dingbats (hearts, stars, sparkles, weather)
+            | 0x2B00..=0x2BFF // Misc Symbols and Arrows
+            | 0x1F000..=0x1FAFF // Supplementary Plane Emojis & Pictographs (🐾🐟✨😊 etc.)
+        ) || matches!(ch, '♥' | '♡' | '❤' | '❥' | '✦' | '✧' | '★' | '☆' | '♪' | '♫' | '♬' | '*' | '_' | '`' | '#');
+        if !is_emoji_or_symbol {
+            out.push(ch);
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Builds a valid Edge TTS SSML document.
 pub fn build_edge_ssml(text: &str, voice: &str, rate: f32, pitch: f32) -> String {
-    let safe_text = escape_ssml_text(text.trim());
+    let stripped = strip_emojis_for_speech(text);
+    let safe_text = escape_ssml_text(stripped.trim());
     let safe_voice = if voice.trim().is_empty() {
         "zh-CN-XiaoyiNeural"
     } else {
@@ -554,7 +578,8 @@ pub async fn synthesize_openai_tts(
     text: String,
     speed: f32,
 ) -> Result<TtsAudioResult, String> {
-    let trimmed = text.trim();
+    let cleaned = strip_emojis_for_speech(&text);
+    let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return Err("朗读文本不能为空".to_string());
     }
@@ -654,10 +679,14 @@ mod tests {
 
     #[test]
     fn build_edge_ssml_wraps_voice_and_escaped_text() {
-        let ssml = build_edge_ssml("你好 <猫>", "zh-CN-XiaoyiNeural", 1.1, 1.05);
+        let ssml = build_edge_ssml("你好 <猫> 🐾✨😊♥", "zh-CN-XiaoyiNeural", 1.1, 1.05);
         assert!(ssml.contains("name='zh-CN-XiaoyiNeural'"));
         assert!(ssml.contains("rate='+10%'"));
         assert!(ssml.contains("你好 &lt;猫&gt;"));
+        assert!(!ssml.contains('🐾'));
+        assert!(!ssml.contains('✨'));
+        assert!(!ssml.contains('😊'));
+        assert!(!ssml.contains('♥'));
     }
 
     #[test]

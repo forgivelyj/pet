@@ -275,13 +275,16 @@ export function listSystemVoices(): SystemVoiceOption[] {
  */
 export function sanitizeTextForSpeech(input: string): string {
   return input
-    // Strip all Unicode emojis, pictographs, flags, and keycap sequences
+    // Strip all Unicode emojis, pictographs, presentation symbols, flags, ZWJ, and keycap sequences
     .replace(
-      /[\p{Extended_Pictographic}\p{Regional_Indicator}\u200D\uFE0E\uFE0F\u20E3]/gu,
+      /[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\u200D\uFE0E\uFE0F\u20E3]/gu,
       "",
     )
-    // Strip decorative symbols commonly used in pet speech bubbles
-    .replace(/[♥♡❤❥✦✧★☆♪♫♬☀☁☂☃❄✿❀❁🐾🔔🐟]+/gu, "")
+    // Strip Unicode Misc Symbols, Dingbats, Arrows/Geometric pictographs & decorative pet-bubble symbols
+    .replace(
+      /[\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}♥♡❤❥✦✧★☆♪♫♬☀☁☂☃❄✿❀❁🐾🔔🐟ฅω▽≧≦･◡ﾉ°]+/gu,
+      "",
+    )
     // Strip markdown formatting noise
     .replace(/[*_`#>]+/g, "")
     // Collapse repeated spaces/newlines cleanly

@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import re
 import sys
 from abc import ABC, abstractmethod
 from array import array
@@ -44,6 +45,25 @@ OPENAI_TTS_PCM_SAMPLE_RATE: int = 24000
 _PENTATONIC_HZ: tuple[float, ...] = (261.63, 293.66, 329.63, 392.00, 440.00, 523.25)
 _INT16_MIN: int = -32768
 _INT16_MAX: int = 32767
+
+_SPEECH_EMOJI_RE = re.compile(
+    r"[\U0001F000-\U0001FAFF"
+    r"\u2300-\u23FF"
+    r"\u2600-\u27BF"
+    r"\u2B00-\u2BFF"
+    r"\uFE00-\uFE0F"
+    r"\u200D\u20E3"
+    r"♥♡❤❥✦✧★☆♪♫♬🐾🔔🐟]+"
+)
+_SPEECH_MARKDOWN_RE = re.compile(r"[*_`#>]+")
+_SPEECH_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def sanitize_text_for_speech(text: str) -> str:
+    """Strip emojis, pictographs, decorative symbols, and markdown noise before TTS."""
+    no_emoji = _SPEECH_EMOJI_RE.sub("", text)
+    no_md = _SPEECH_MARKDOWN_RE.sub("", no_emoji)
+    return _SPEECH_WHITESPACE_RE.sub(" ", no_md).strip()
 
 
 class TTSError(RuntimeError):
@@ -230,7 +250,7 @@ class MockSynthTTSAdapter(TTSAdapter):
     ) -> AsyncIterator[bytes]:
         """Deterministically stream soft sine-envelope 16kHz PCM frames for `text`."""
         frame_bytes = pcm16k_frame_bytes(frame_ms)
-        cleaned = text.strip()
+        cleaned = sanitize_text_for_speech(text)
         if not cleaned:
             return
 
@@ -349,7 +369,7 @@ class OpenAICompatibleTTSAdapter(TTSAdapter):
     ) -> AsyncIterator[bytes]:
         """Stream `/audio/speech` (`response_format='pcm'`), resampled & framed to 16kHz PCM."""
         frame_bytes = pcm16k_frame_bytes(frame_ms)
-        cleaned = text.strip()
+        cleaned = sanitize_text_for_speech(text)
         if not cleaned:
             return
 
