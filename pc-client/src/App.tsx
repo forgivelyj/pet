@@ -1462,7 +1462,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         } else {
           pawPokeRef.current = { count: nextCount, lastMs: now };
           emitPlayfulReaction(
-            "shy",
+            nextCount === 2 ? "surprised" : "idle",
             "none",
             nextCount === 2
               ? "再一直碰爪爪，本喵可要走开咯喵~"

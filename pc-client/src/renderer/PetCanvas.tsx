@@ -378,8 +378,8 @@ export function hitTestPetCharacter(
   let zone: PetBodyZone | null = null;
   if (inSpriteBounds || inHeadRegion || inCollar) {
     if (isPerchPose) {
-      // Dedicated normalized coordinates matching perch.webp (drawn at 1.04 * g.unit)
-      const perchSpriteSize = g.unit * 1.04;
+      // Dedicated normalized coordinates matching perch.webp (drawn at 1.02 * g.unit)
+      const perchSpriteSize = g.unit * 1.02;
       const pnx = (lx * facingDir) / perchSpriteSize + 0.5;
       const pny = ly / perchSpriteSize + 0.49;
 
@@ -1406,13 +1406,15 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-b. 2D Layered chibi cat — balanced scale so sitting, perched, and lifted proportions match
+    // 2s-b. 2D Layered chibi cat — balanced scale across sitting, perched, sleeping, walking & lifted poses
     const poseScaleFactor =
       options.costumeMode === "sitting"
-        ? 0.80
+        ? 0.82
         : options.costumeMode === "perch"
-          ? 1.04
-          : 0.92;
+          ? 1.02
+          : options.costumeMode === "deep_sleep"
+            ? 0.96
+            : 0.92;
     const spriteSize = g.unit * poseScaleFactor;
     const parallaxX = body.headYawRad * g.unit * 0.028;
     const parallaxY = body.headPitchRad * g.unit * 0.022;

@@ -1,6 +1,6 @@
 [package]
 name = "pet-pc-client"
-version = "0.2.10"
+version = "0.2.11"
 description = "AI Desktop Pet PC Client (Tauri v2 host)"
 authors = ["AI Desktop Pet"]
 edition = "2021"
