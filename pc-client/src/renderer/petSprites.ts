@@ -24,7 +24,6 @@ import dizzyUrl from "../assets/pet/dizzy.webp";
 import surprisedUrl from "../assets/pet/surprised.webp";
 import shyUrl from "../assets/pet/shy.webp";
 import tailUrl from "../assets/pet/tail.webp";
-import tailLadyUrl from "../assets/pet/tail_lady.webp";
 import walkBodyUrl from "../assets/pet/walk_body.webp";
 import walkTailUrl from "../assets/pet/walk_tail.webp";
 import walkLegFrontNearUrl from "../assets/pet/walk_leg_front_near.webp";
@@ -47,38 +46,7 @@ import dragPoutUrl from "../assets/pet/drag_pout.webp";
 import peekNormalUrl from "../assets/pet/peek_normal.webp";
 import peekTimidUrl from "../assets/pet/peek_timid.webp";
 import peekTopUrl from "../assets/pet/peek_top.webp";
-
-// Natively-drawn NOVA Gentleman (sleeveless waistcoat) expressions & pose suite
-import gentIdleUrl from "../assets/pet/outfit_gentleman_idle.webp";
-import gentBlinkUrl from "../assets/pet/outfit_gentleman_blink.webp";
-import gentHappyUrl from "../assets/pet/outfit_gentleman_happy.webp";
-import gentDizzyUrl from "../assets/pet/outfit_gentleman_dizzy.webp";
-import gentSleepyUrl from "../assets/pet/outfit_gentleman_sleepy.webp";
-import gentShyUrl from "../assets/pet/outfit_gentleman_shy.webp";
-import gentSurprisedUrl from "../assets/pet/outfit_gentleman_surprised.webp";
-import gentWalkUrl from "../assets/pet/outfit_gentleman_walk.webp";
-import gentPerchUrl from "../assets/pet/outfit_gentleman_perch.webp";
-import gentDragScruffUrl from "../assets/pet/outfit_gentleman_drag_scruff.webp";
-import gentDragPoutUrl from "../assets/pet/outfit_gentleman_drag_pout.webp";
-import gentDragFlailUrl from "../assets/pet/outfit_gentleman_drag_flail.webp";
-import gentPeekNormalUrl from "../assets/pet/outfit_gentleman_peek_normal.webp";
-import gentPeekTimidUrl from "../assets/pet/outfit_gentleman_peek_timid.webp";
-
-// Natively-drawn NOVA Lady v7 expressions & pose suite
-import ladyIdleUrl from "../assets/pet/outfit_lady_idle.webp";
-import ladyBlinkUrl from "../assets/pet/outfit_lady_blink.webp";
-import ladyHappyUrl from "../assets/pet/outfit_lady_happy.webp";
-import ladyDizzyUrl from "../assets/pet/outfit_lady_dizzy.webp";
-import ladySleepyUrl from "../assets/pet/outfit_lady_sleepy.webp";
-import ladyShyUrl from "../assets/pet/outfit_lady_shy.webp";
-import ladySurprisedUrl from "../assets/pet/outfit_lady_surprised.webp";
-import ladyWalkUrl from "../assets/pet/outfit_lady_walk.webp";
-import ladyPerchUrl from "../assets/pet/outfit_lady_perch.webp";
-import ladyDragScruffUrl from "../assets/pet/outfit_lady_drag_scruff.webp";
-import ladyDragPoutUrl from "../assets/pet/outfit_lady_drag_pout.webp";
-import ladyDragFlailUrl from "../assets/pet/outfit_lady_drag_flail.webp";
-import ladyPeekNormalUrl from "../assets/pet/outfit_lady_peek_normal.webp";
-import ladyPeekTimidUrl from "../assets/pet/outfit_lady_peek_timid.webp";
+import { COW_CAT_TAIL_LADY_URL, NATIVE_OUTFIT_URLS } from "./outfitSprites";
 
 export type PetSpriteKey = Emotion | "blink";
 export type DeepSleepPose = "curl" | "loaf";
@@ -99,7 +67,7 @@ export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
 };
 
 export const COW_CAT_TAIL_URL: string = tailUrl;
-export const COW_CAT_TAIL_LADY_URL: string = tailLadyUrl;
+export { COW_CAT_TAIL_LADY_URL, NATIVE_OUTFIT_URLS };
 export const COW_CAT_WALK_BODY_URL: string = walkBodyUrl;
 export const COW_CAT_WALK_TAIL_URL: string = walkTailUrl;
 
@@ -123,67 +91,6 @@ export const COW_CAT_DRAG_URLS: Record<DragPose, string> = {
 export const COW_CAT_PEEK_URLS: Record<PeekPose, string> = {
   normal: peekNormalUrl,
   timid: peekTimidUrl,
-};
-
-/** Natively-drawn full expression & pose suites for NOVA Gentleman & NOVA Lady outfits. */
-export const NATIVE_OUTFIT_URLS: Record<
-  Exclude<NativeOutfitId, "classic">,
-  {
-    expressions: Partial<Record<PetSpriteKey, string>> & { idle: string };
-    walkBody: string;
-    perch: string;
-    drag: Record<DragPose, string>;
-    peek: Record<PeekPose, string>;
-  }
-> = {
-  nova_gentleman: {
-    expressions: {
-      idle: gentIdleUrl,
-      blink: gentBlinkUrl,
-      happy: gentHappyUrl,
-      listening: gentIdleUrl,
-      thinking: gentIdleUrl,
-      sleepy: gentSleepyUrl,
-      dizzy: gentDizzyUrl,
-      surprised: gentSurprisedUrl,
-      shy: gentShyUrl,
-    },
-    walkBody: gentWalkUrl,
-    perch: gentPerchUrl,
-    drag: {
-      scruff: gentDragScruffUrl,
-      pout: gentDragPoutUrl,
-      flail: gentDragFlailUrl,
-    },
-    peek: {
-      normal: gentPeekNormalUrl,
-      timid: gentPeekTimidUrl,
-    },
-  },
-  nova_lady: {
-    expressions: {
-      idle: ladyIdleUrl,
-      blink: ladyBlinkUrl,
-      happy: ladyHappyUrl,
-      listening: ladyIdleUrl,
-      thinking: ladyIdleUrl,
-      sleepy: ladySleepyUrl,
-      dizzy: ladyDizzyUrl,
-      surprised: ladySurprisedUrl,
-      shy: ladyShyUrl,
-    },
-    walkBody: ladyWalkUrl,
-    perch: ladyPerchUrl,
-    drag: {
-      scruff: ladyDragScruffUrl,
-      pout: ladyDragPoutUrl,
-      flail: ladyDragFlailUrl,
-    },
-    peek: {
-      normal: ladyPeekNormalUrl,
-      timid: ladyPeekTimidUrl,
-    },
-  },
 };
 
 /** Normalized pivot point of the front-view tail root inside the square sprite canvas. */
@@ -314,7 +221,7 @@ export function preloadCowCatSprites(
   }
   evictInactiveOutfits(activeOutfit);
 
-  if (activeOutfit === "classic") {
+  if (activeOutfit === "classic" || !NATIVE_OUTFIT_URLS) {
     ensureLazyImg(COW_CAT_SPRITE_URLS.idle, "classic");
     ensureLazyImg(COW_CAT_SPRITE_URLS.blink, "classic");
     ensureLazyImg(COW_CAT_TAIL_URL, "shared");
@@ -325,8 +232,10 @@ export function preloadCowCatSprites(
       ensureLazyImg(spec.expressions.blink, activeOutfit);
     }
     ensureLazyImg(
-      activeOutfit === "nova_lady" ? COW_CAT_TAIL_LADY_URL : COW_CAT_TAIL_URL,
-      activeOutfit === "nova_lady" ? "nova_lady" : "shared",
+      activeOutfit === "nova_lady" && COW_CAT_TAIL_LADY_URL
+        ? COW_CAT_TAIL_LADY_URL
+        : COW_CAT_TAIL_URL,
+      activeOutfit === "nova_lady" && COW_CAT_TAIL_LADY_URL ? "nova_lady" : "shared",
     );
   }
 }
@@ -343,12 +252,13 @@ export function getCowCatWalkRigSprites(
   legHindFar: HTMLImageElement;
   nearFrontOverBody: boolean;
 } | null {
-  evictInactiveOutfits(outfit);
+  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
+  evictInactiveOutfits(effectiveOutfit);
   const bodyUrl =
-    outfit === "classic"
+    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
       ? COW_CAT_WALK_BODY_URL
-      : NATIVE_OUTFIT_URLS[outfit].walkBody;
-  const bodyImg = ensureLazyImg(bodyUrl, outfit);
+      : NATIVE_OUTFIT_URLS[effectiveOutfit].walkBody;
+  const bodyImg = ensureLazyImg(bodyUrl, effectiveOutfit);
   const tailImg = ensureLazyImg(COW_CAT_WALK_TAIL_URL, "shared");
   const legFrontNearImg = ensureLazyImg(walkLegFrontNearUrl, "shared");
   const legFrontFarImg = ensureLazyImg(walkLegFrontFarUrl, "shared");
@@ -371,7 +281,7 @@ export function getCowCatWalkRigSprites(
       legHindFar: legHindFarImg,
       // Both Gentleman waistcoat & Lady emerald capelet drape over the front shoulder;
       // Classic bare fur blends seamlessly on top of the dark flank
-      nearFrontOverBody: outfit === "classic",
+      nearFrontOverBody: effectiveOutfit === "classic",
     };
   }
   return null;
@@ -381,10 +291,13 @@ export function getCowCatWalkRigSprites(
 export function getCowCatPerchSprite(
   outfit: NativeOutfitId = "classic",
 ): HTMLImageElement | null {
-  evictInactiveOutfits(outfit);
+  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
+  evictInactiveOutfits(effectiveOutfit);
   const url =
-    outfit === "classic" ? COW_CAT_PERCH_URL : NATIVE_OUTFIT_URLS[outfit].perch;
-  const img = ensureLazyImg(url, outfit);
+    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
+      ? COW_CAT_PERCH_URL
+      : NATIVE_OUTFIT_URLS[effectiveOutfit].perch;
+  const img = ensureLazyImg(url, effectiveOutfit);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -431,12 +344,13 @@ export function getCowCatDragSprite(
   pose: DragPose,
   outfit: NativeOutfitId = "classic",
 ): HTMLImageElement | null {
-  evictInactiveOutfits(outfit);
+  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
+  evictInactiveOutfits(effectiveOutfit);
   const url =
-    outfit === "classic"
+    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
       ? COW_CAT_DRAG_URLS[pose]
-      : NATIVE_OUTFIT_URLS[outfit].drag[pose];
-  const img = ensureLazyImg(url, outfit);
+      : NATIVE_OUTFIT_URLS[effectiveOutfit].drag[pose];
+  const img = ensureLazyImg(url, effectiveOutfit);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -445,12 +359,13 @@ export function getCowCatPeekSprite(
   pose: PeekPose,
   outfit: NativeOutfitId = "classic",
 ): HTMLImageElement | null {
-  evictInactiveOutfits(outfit);
+  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
+  evictInactiveOutfits(effectiveOutfit);
   const url =
-    outfit === "classic"
+    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
       ? COW_CAT_PEEK_URLS[pose]
-      : NATIVE_OUTFIT_URLS[outfit].peek[pose];
-  const img = ensureLazyImg(url, outfit);
+      : NATIVE_OUTFIT_URLS[effectiveOutfit].peek[pose];
+  const img = ensureLazyImg(url, effectiveOutfit);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -505,8 +420,9 @@ function buildMaskedBodyCanvas(
 export function getCowCatTailSprite(
   outfit: NativeOutfitId = "classic",
 ): HTMLImageElement | null {
-  evictInactiveOutfits(outfit);
-  if (outfit === "nova_lady") {
+  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
+  evictInactiveOutfits(effectiveOutfit);
+  if (effectiveOutfit === "nova_lady" && COW_CAT_TAIL_LADY_URL) {
     const ladyTail = ensureLazyImg(COW_CAT_TAIL_LADY_URL, "nova_lady");
     if (isSpriteReady(ladyTail)) {
       return ladyTail;
@@ -525,20 +441,21 @@ export function getCowCatSprite(
   isBlinking = false,
   outfit: NativeOutfitId = "classic",
 ): CanvasImageSource | null {
-  evictInactiveOutfits(outfit);
+  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
+  evictInactiveOutfits(effectiveOutfit);
   const key: PetSpriteKey =
     isBlinking && (emotion === "idle" || emotion === "sleepy") ? "blink" : emotion;
 
-  if (outfit !== "classic") {
-    const spec = NATIVE_OUTFIT_URLS[outfit];
+  if (effectiveOutfit !== "classic" && NATIVE_OUTFIT_URLS) {
+    const spec = NATIVE_OUTFIT_URLS[effectiveOutfit];
     const targetUrl = spec.expressions[key] ?? spec.expressions.idle;
-    const nativeExpr = ensureLazyImg(targetUrl, outfit);
+    const nativeExpr = ensureLazyImg(targetUrl, effectiveOutfit);
     if (isSpriteReady(nativeExpr)) {
-      return buildMaskedBodyCanvas(`${outfit}:${key}`, nativeExpr);
+      return buildMaskedBodyCanvas(`${effectiveOutfit}:${key}`, nativeExpr);
     }
-    const nativeIdle = ensureLazyImg(spec.expressions.idle, outfit);
+    const nativeIdle = ensureLazyImg(spec.expressions.idle, effectiveOutfit);
     if (isSpriteReady(nativeIdle)) {
-      return buildMaskedBodyCanvas(`${outfit}:idle`, nativeIdle);
+      return buildMaskedBodyCanvas(`${effectiveOutfit}:idle`, nativeIdle);
     }
     return null;
   }
