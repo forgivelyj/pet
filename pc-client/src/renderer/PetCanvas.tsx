@@ -378,8 +378,8 @@ export function hitTestPetCharacter(
   let zone: PetBodyZone | null = null;
   if (inSpriteBounds || inHeadRegion || inCollar) {
     if (isPerchPose) {
-      // Dedicated normalized coordinates matching perch.webp (drawn at 0.92 * g.unit)
-      const perchSpriteSize = g.unit * 0.92;
+      // Dedicated normalized coordinates matching perch.webp (drawn at 1.04 * g.unit)
+      const perchSpriteSize = g.unit * 1.04;
       const pnx = (lx * facingDir) / perchSpriteSize + 0.5;
       const pny = ly / perchSpriteSize + 0.49;
 
@@ -1411,7 +1411,7 @@ function drawPetFrame(
       options.costumeMode === "sitting"
         ? 0.80
         : options.costumeMode === "perch"
-          ? 0.98
+          ? 1.04
           : 0.92;
     const spriteSize = g.unit * poseScaleFactor;
     const parallaxX = body.headYawRad * g.unit * 0.028;

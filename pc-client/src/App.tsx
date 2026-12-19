@@ -2707,6 +2707,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     };
   }, []);
 
+  // Free base release ships with the original cow-cat only; flip to true for Christmas outfit DLC
+  const ENABLE_WARDROBE_FOR_BASE_RELEASE = false;
   const activeCostumePreset = resolveCostumePreset(appSettings.costume);
 
   const handleSelectCostumePreset = useCallback(
@@ -3082,7 +3084,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             isDragging={isDraggingPet}
             dragPose={dragPose}
             edgePeek={edgePeek}
-            costume={normalizeCostumeSettings(appSettings.costume)}
+            costume={
+              ENABLE_WARDROBE_FOR_BASE_RELEASE
+                ? normalizeCostumeSettings(appSettings.costume)
+                : COSTUME_PRESETS.classic
+            }
             isWalking={isFishTeaseMode ? fishChaseState.chasing : roamUi.isWalking}
             isRunning={
               isFishTeaseMode
@@ -3137,8 +3143,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               onFeedFish={handleFeedFish}
               isFishTeaseMode={isFishTeaseMode}
               onToggleFishTease={handleToggleFishTease}
-              activeCostumePreset={activeCostumePreset}
-              onSelectCostumePreset={handleSelectCostumePreset}
+              activeCostumePreset={
+                ENABLE_WARDROBE_FOR_BASE_RELEASE ? activeCostumePreset : "classic"
+              }
+              onSelectCostumePreset={
+                ENABLE_WARDROBE_FOR_BASE_RELEASE
+                  ? handleSelectCostumePreset
+                  : undefined
+              }
               onOpenPanel={() => {
                 setIsQuickChatOpen(false);
                 handleToggleDebugPanel();
