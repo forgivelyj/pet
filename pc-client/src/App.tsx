@@ -1332,7 +1332,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       if (activeEdge && activeEdge.side !== "bottom") {
         emitPlayfulReaction(
           "idle",
-          "wiggle",
+          "nod",
           activeEdge.side === "top"
             ? "倒挂暗中观察中~ 按住我拖下来或双击就能回桌面喵！"
             : activeEdge.side === "bottom_peek"
@@ -1355,7 +1355,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       ) {
         emitPlayfulReaction(
           "idle",
-          "wiggle",
+          "nod",
           "本喵正乖乖趴着看你呢~ 双击我我就跳回桌面坐好喵！",
         );
         return;

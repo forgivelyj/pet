@@ -618,20 +618,19 @@ export function evaluateActionTransform(
     }
 
     case "wiggle": {
-      // Affectionate nuzzle sway (tilt + soft lateral follow-through + cozy squish).
-      const fadeIn = easeOutCubic(Math.min(1, p / 0.18));
-      const fadeOut = 1 - easeInOutCubic(Math.max(0, (p - 0.68) / 0.32));
+      // Gentle affectionate nuzzle sway (single calm tilt, zero rapid shaking or rubbery squash).
+      const fadeIn = easeOutCubic(Math.min(1, p / 0.24));
+      const fadeOut = 1 - easeInOutCubic(Math.max(0, (p - 0.62) / 0.38));
       const env = fadeIn * fadeOut;
-      const sway = Math.sin(p * Math.PI * 4.0) * env;
-      const squish = Math.sin(p * Math.PI * 2.0) * env;
+      const sway = Math.sin(p * Math.PI * 2.0) * env;
       return {
-        offsetX: sway * 0.075,
-        offsetY: Math.abs(sway) * -0.022 + Math.max(0, squish) * 0.015,
-        rotationRad: sway * 0.17,
-        scaleX: 1 + Math.abs(sway) * 0.045,
-        scaleY: 1 - Math.abs(sway) * 0.035,
-        headPitchRad: -0.06 * env,
-        headYawRad: sway * 0.26,
+        offsetX: sway * 0.025,
+        offsetY: 0,
+        rotationRad: sway * 0.055,
+        scaleX: 1,
+        scaleY: 1,
+        headPitchRad: -0.03 * env,
+        headYawRad: sway * 0.14,
         lidClosureOverride: 0,
       };
     }
