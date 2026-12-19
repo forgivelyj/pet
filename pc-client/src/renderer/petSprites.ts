@@ -40,11 +40,13 @@ import sleepSettleUrl from "../assets/pet/sleep_settle.webp";
 import wakeStretchUrl from "../assets/pet/wake_stretch.webp";
 import earsBackUrl from "../assets/pet/ears_back.webp";
 import pawsTuckUrl from "../assets/pet/paws_tuck.webp";
+import perchPawsTuckUrl from "../assets/pet/perch_paws_tuck.webp";
 import dragScruffUrl from "../assets/pet/drag_scruff.webp";
 import dragFlailUrl from "../assets/pet/drag_flail.webp";
 import dragPoutUrl from "../assets/pet/drag_pout.webp";
 import peekNormalUrl from "../assets/pet/peek_normal.webp";
 import peekTimidUrl from "../assets/pet/peek_timid.webp";
+import peekTopUrl from "../assets/pet/peek_top.webp";
 
 // Natively-drawn NOVA Gentleman (sleeveless waistcoat) expressions & pose suite
 import gentIdleUrl from "../assets/pet/outfit_gentleman_idle.webp";
@@ -410,14 +412,17 @@ export function getCowCatSleepTransitionSprite(
   return isSpriteReady(img) ? img : null;
 }
 
-/** Returns the loaded hand-painted Classic micro-pose sprite (`"ears_back"` or `"paws_tuck"`). */
+/** Returns the loaded hand-painted Classic micro-pose sprite (`"ears_back"`, `"paws_tuck"`, or `"perch_paws_tuck"`). */
 export function getCowCatMicroPoseSprite(
-  kind: "ears_back" | "paws_tuck",
+  kind: "ears_back" | "paws_tuck" | "perch_paws_tuck",
 ): HTMLImageElement | null {
-  const img = ensureLazyImg(
-    kind === "ears_back" ? earsBackUrl : pawsTuckUrl,
-    "shared",
-  );
+  const url =
+    kind === "ears_back"
+      ? earsBackUrl
+      : kind === "perch_paws_tuck"
+        ? perchPawsTuckUrl
+        : pawsTuckUrl;
+  const img = ensureLazyImg(url, "shared");
   return isSpriteReady(img) ? img : null;
 }
 
@@ -446,6 +451,12 @@ export function getCowCatPeekSprite(
       ? COW_CAT_PEEK_URLS[pose]
       : NATIVE_OUTFIT_URLS[outfit].peek[pose];
   const img = ensureLazyImg(url, outfit);
+  return isSpriteReady(img) ? img : null;
+}
+
+/** Returns the loaded top-edge upside-down peeking sprite (also rotated 180 deg for deep bottom peek). */
+export function getCowCatTopPeekSprite(): HTMLImageElement | null {
+  const img = ensureLazyImg(peekTopUrl, "shared");
   return isSpriteReady(img) ? img : null;
 }
 

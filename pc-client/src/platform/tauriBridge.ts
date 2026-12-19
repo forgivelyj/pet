@@ -33,7 +33,7 @@ export type PetPlatformEventName =
 
 /** Payload emitted when the user drops the pet against the bottom, left, or right screen edge. */
 export interface ScreenEdgeDockedPayload {
-  edge: "bottom" | "left" | "right";
+  edge: "top" | "bottom" | "bottom_peek" | "left" | "right";
 }
 
 /** Payload emitted during Fish Tease Mode as the cat chases or catches the cursor. */

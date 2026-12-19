@@ -1041,6 +1041,30 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       clearEdgePeekTimers();
       setShowEdgeDndPrompt(false);
 
+      if (current?.side === "bottom_peek") {
+        // 1) Brief 110ms crouch behind the bottom rim (driven by Rust detach_window_perch)
+        // 2) Pop into sitting pose with an upward hop & soft landing
+        void tauriBridge.detachWindowPerch();
+        const tHop = window.setTimeout(() => {
+          setEdgePeek(null);
+          emitPlayfulReaction("happy", "bounce", "咻——本喵从底边蹦上来陪你啦喵~ 🐾");
+        }, 110);
+        edgePeekTimersRef.current.push(tHop);
+        return;
+      }
+
+      if (current?.side === "top") {
+        // 1) Tuck upside-down head back behind top monitor edge (200ms) + turn around (130ms)
+        // 2) Switch to upright sitting pose & hop down onto desktop with soft bounce
+        void tauriBridge.detachWindowPerch();
+        const tDrop = window.setTimeout(() => {
+          setEdgePeek(null);
+          emitPlayfulReaction("happy", "bounce", "噗通！本喵从上面跳下来陪你啦喵~ 🐾");
+        }, 330);
+        edgePeekTimersRef.current.push(tDrop);
+        return;
+      }
+
       if (!current || current.side === "bottom") {
         setEdgePeek(null);
         if (current?.side === "bottom") {
@@ -1266,7 +1290,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
-      if (sleepStageRef.current === "deep") {
+      const isVisuallyDeepAsleep =
+        sleepStageRef.current === "deep" ||
+        (petStateRef.current.dnd_mode &&
+          (isPerchedOnWindowRef.current || edgePeekRef.current?.side === "bottom"));
+      if (isVisuallyDeepAsleep) {
         if (isDoubleTap) {
           handleToggleSleepRef.current();
         } else {
@@ -1296,16 +1324,20 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }
       if (isDoubleTap && isPerchedOnWindowRef.current) {
         void tauriBridge.detachWindowPerch();
-        emitPlayfulReaction("happy", "bounce", "好哒，本喵跳回桌面坐好陪你啦喵~ 🐾");
+        emitPlayfulReaction("happy", "none", "好哒，本喵跳回桌面坐好陪你啦喵~ 🐾");
         return;
       }
 
-      // Side-edge peeking only exposes the head, so respond with peek-appropriate copy on single tap
+      // Edge peeking (left/right/top/bottom_peek) only exposes the head, so respond with peek-appropriate copy on single tap
       if (activeEdge && activeEdge.side !== "bottom") {
         emitPlayfulReaction(
           "idle",
           "wiggle",
-          "被你点到小脑袋啦~ 双击我我就慢慢走出来陪你喵！",
+          activeEdge.side === "top"
+            ? "倒挂暗中观察中~ 按住我拖下来或双击就能回桌面喵！"
+            : activeEdge.side === "bottom_peek"
+              ? "底边暗中观察中~ 双击或把我拖上来就回桌面喵！"
+              : "被你点到小脑袋啦~ 双击我我就慢慢走出来陪你喵！",
         );
         return;
       }
@@ -1334,32 +1366,52 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           "idle",
           "none",
           isDoubleTap
-            ? "眨单眼给你放电喵~ 别老戳眼皮呀！"
-            : "眨一只眼~ 被你发现本喵的小放电技能啦喵~",
+            ? "别老戳眼皮呀，会晕的喵~"
+            : "被你发现本喵的小放电技能啦喵~",
         );
       } else if (zone === "nose") {
+        noseSquintActiveRef.current = true;
+        if (noseSquintTimerRef.current !== null) {
+          window.clearTimeout(noseSquintTimerRef.current);
+        }
+        noseSquintTimerRef.current = window.setTimeout(() => {
+          noseSquintActiveRef.current = false;
+          noseSquintTimerRef.current = null;
+          if (
+            !manualSleepActiveRef.current &&
+            !petStateRef.current.dnd_mode &&
+            intentStateRef.current.emotion === "sleepy"
+          ) {
+            const nextState: IntentTurnState = {
+              ...intentStateRef.current,
+              emotion: "idle",
+            };
+            intentStateRef.current = nextState;
+            setIntentState(nextState);
+          }
+        }, 1600);
         emitPlayfulReaction(
           "sleepy",
           "none",
           isDoubleTap
-            ? "半眯着眼皱皱小鼻子~ 阿嚏，好痒喵！"
-            : "半眯起眼皱皱小鼻子~ 轻点戳鼻尖嘛喵！",
+            ? "阿嚏~ 鼻尖好痒喵！"
+            : "轻点戳鼻尖嘛喵！",
         );
       } else if (zone === "mouth") {
         emitPlayfulReaction(
           "idle",
           "none",
           isDoubleTap
-            ? "胡须呼呼抖起来，三瓣嘴忍不住弯起偷笑啦喵~"
-            : "小胡须抖了抖，嘴角微微上扬微笑中喵~",
+            ? "别总拨弄本喵的胡子啦，好痒喵~"
+            : "碰到胡须好痒痒呀喵~",
         );
       } else if (zone === "chin") {
         emitPlayfulReaction(
           "happy",
           "none",
           isDoubleTap
-            ? "咕噜咕噜~ 眯着眼享受挠下巴中，别停呀喵 ♥"
-            : "呼噜呼噜…挠下巴最舒服了，眯眼享受中喵 ♥",
+            ? "咕噜咕噜~ 别停呀喵 ♥"
+            : "呼噜呼噜…挠下巴最舒服了喵 ♥",
         );
       } else if (zone === "ears") {
         emitPlayfulReaction(
@@ -1377,6 +1429,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             ? "？干嘛老戳本喵这里呀，又不是铃铛喵~"
             : "？为什么戳我呀喵？",
         );
+      } else if (zone === "back") {
+        emitPlayfulReaction(
+          "happy",
+          "none",
+          isDoubleTap
+            ? "呼噜呼噜~ 帮本喵顺顺背最舒服啦喵 ♥"
+            : "呼噜…摸背好舒服，尾巴都跟着开心晃起来啦喵 ♥",
+        );
       } else if (zone === "bell") {
         const preset = resolveCostumePreset(appSettings.costume);
         const neckLine =
@@ -1389,8 +1449,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                 ? "蝴蝶结和珍珠蕾丝披肩理得漂漂亮亮啦喵~"
                 : "帮本喵整理领口蝴蝶结吗？要轻柔一点哦喵~"
               : isDoubleTap
-                ? "叮铃叮铃~ 小铃铛响个不停，本喵一直在听呢喵！"
-                : "叮铃~ 轻碰领口小铃铛，是在叫本喵吗喵？";
+                ? "叮铃叮铃~ 本喵一直在听呢喵！"
+                : "叮铃~ 是在叫本喵吗喵？";
         emitPlayfulReaction("listening", "none", neckLine);
       } else if (zone === "paws") {
         const now = Date.now();
@@ -1398,15 +1458,15 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const nextCount = now - prev.lastMs <= 7000 ? prev.count + 1 : 1;
         if (nextCount >= 3) {
           pawPokeRef.current = { count: 0, lastMs: 0 };
-          triggerWalkAway("好啦好啦老碰我爪爪，本喵慢悠悠走开躲一会儿喵~ 🐾");
+          triggerWalkAway("好啦好啦老碰我爪爪，本喵走开躲一会儿喵~ 🐾");
         } else {
           pawPokeRef.current = { count: nextCount, lastMs: now };
           emitPlayfulReaction(
             "shy",
             "none",
             nextCount === 2
-              ? "悄悄把小肉垫缩起来啦…再一直碰爪爪本喵可要走开咯喵~"
-              : "哎呀，轻轻把小肉垫缩回去啦，别乱捏嘛喵~",
+              ? "再一直碰爪爪，本喵可要走开咯喵~"
+              : "哎呀，小肉垫别乱捏嘛喵~",
           );
         }
       } else if (zone === "hind_paws") {
@@ -1954,7 +2014,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     void tauriBridge.setAlwaysOnTop(alwaysOnTopSetting);
   }, [alwaysOnTopSetting]);
 
-  const isSleepy = intentState.emotion === "sleepy";
+  const noseSquintActiveRef = useRef(false);
+  const noseSquintTimerRef = useRef<number | null>(null);
   const [sleepStage, setSleepStage] = useState<SleepStage>("awake");
   const [sleepPhase, setSleepPhase] = useState<
     "none" | "closing_eyes" | "undressing" | "settling" | "waking_up"
@@ -1964,6 +2025,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   );
   const manualSleepActiveRef = useRef(false);
   const sleepSeqTimersRef = useRef<number[]>([]);
+
+  const isSleepy =
+    petState.dnd_mode ||
+    sleepStage !== "awake" ||
+    sleepPhase === "closing_eyes" ||
+    sleepPhase === "undressing" ||
+    sleepPhase === "settling" ||
+    (intentState.emotion === "sleepy" && !noseSquintActiveRef.current);
 
   const clearSleepSequenceTimers = useCallback(() => {
     for (const id of sleepSeqTimersRef.current) {
@@ -1975,15 +2044,27 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   useEffect(() => {
     return () => {
       clearSleepSequenceTimers();
+      if (noseSquintTimerRef.current !== null) {
+        window.clearTimeout(noseSquintTimerRef.current);
+      }
     };
   }, [clearSleepSequenceTimers]);
 
   const handleToggleSleep = useCallback(() => {
     setContextMenu(null);
     clearSleepSequenceTimers();
+    setShowEdgeDndPrompt(false);
+    noseSquintActiveRef.current = false;
+    if (noseSquintTimerRef.current !== null) {
+      window.clearTimeout(noseSquintTimerRef.current);
+      noseSquintTimerRef.current = null;
+    }
     if (isSleepy) {
       manualSleepActiveRef.current = false;
       markUserInteraction();
+      // Synchronously clear DND & sleep flags so Sun click can never stay stuck in quiet/sleep mode
+      petStateRef.current = { ...petStateRef.current, dnd_mode: false, current_emotion: "idle" };
+      setPetState((prev) => ({ ...prev, dnd_mode: false, current_emotion: "idle" }));
       handleSendEvent("dnd_changed", "quick_dock", {
         enabled: false,
         reason: "wake_from_sleep",
@@ -2007,6 +2088,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       sleepSeqTimersRef.current.push(tAwake);
     } else {
       manualSleepActiveRef.current = true;
+      petStateRef.current = { ...petStateRef.current, dnd_mode: true, current_emotion: "sleepy" };
+      setPetState((prev) => ({ ...prev, dnd_mode: true, current_emotion: "sleepy" }));
       handleSendEvent("dnd_changed", "quick_dock", {
         enabled: true,
         reason: "sleep_quiet_mode",
@@ -2016,7 +2099,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         idle_seconds: 900,
       });
 
-      // Stage 0: Eyes close gradually bit by bit (idle -> sleepy -> blink)
+      // Stage 0: Eyes close gradually bit by bit (idle -> sleepy/yawn -> blink)
       setSleepStage("drowsy");
       setSleepPhase("closing_eyes");
       emitPlayfulReaction(
@@ -2054,7 +2137,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }, 1750);
       sleepSeqTimersRef.current.push(tUndress);
 
-      // Stage 2: Dedicated hand-painted crouch-and-tuck pose (sleep_settle.webp, 750ms) before deep sleep
+      // Stage 2: Dedicated hand-painted crouch-and-tuck pose (sleep_crouch.webp, 750ms) before deep sleep
       const tSettle = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
@@ -2180,8 +2263,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   }, [sleepStage]);
 
   useEffect(() => {
-    if (intentState.emotion !== "sleepy") {
-      manualSleepActiveRef.current = false;
+    if (intentState.emotion !== "sleepy" || noseSquintActiveRef.current) {
+      if (intentState.emotion !== "sleepy") {
+        manualSleepActiveRef.current = false;
+      }
       setSleepStage("awake");
       setSleepPhase((prev) => {
         if (prev === "waking_up") {
@@ -2338,7 +2423,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               "none",
               payload.edge === "bottom"
                 ? "本喵扒在屏幕底边啦~ 要开启【免打扰模式】（静音不乱走）吗？"
-                : "本喵躲到屏边探头啦~ 要开启【免打扰模式】（静音不乱走）吗？",
+                : payload.edge === "top"
+                  ? "倒挂在屏幕顶边暗中观察你喵~ 要开启【免打扰模式】吗？"
+                  : payload.edge === "bottom_peek"
+                    ? "从屏幕底边偷偷探头看你喵~ 要开启【免打扰模式】吗？"
+                    : "本喵躲到屏边探头啦~ 要开启【免打扰模式】（静音不乱走）吗？",
             );
           } else {
             emitPlayfulReaction(
@@ -2346,7 +2435,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               "none",
               payload.edge === "bottom"
                 ? "本喵乖乖扒在屏幕底边安静陪你喵~"
-                : "本喵乖乖在屏边安静探头陪你喵~",
+                : payload.edge === "top"
+                  ? "倒挂在顶边安安静静暗中观察你喵~"
+                  : payload.edge === "bottom_peek"
+                    ? "从底边安安静静探头陪你喵~"
+                    : "本喵乖乖在屏边安静探头陪你喵~",
             );
           }
         },
@@ -2415,6 +2508,15 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               return;
             }
             const nextFacing: -1 | 1 = payload.facing < 0 ? -1 : 1;
+            if (escapeSprintRef.current.active) {
+              escapeSprintRef.current.facing = nextFacing;
+              lastSentRoamVxRef.current = nextFacing * 72;
+              setRoamUi((prev) => ({
+                ...prev,
+                facing: nextFacing,
+              }));
+              return;
+            }
             // 35% natural chance to pause at the screen edge and peek playfully before returning
             if (canRoamRef.current && Math.random() < 0.35) {
               const side: "left" | "right" = nextFacing > 0 ? "left" : "right";
@@ -2886,7 +2988,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             ? " is-edge-peek-left"
             : edgePeek?.side === "right"
               ? " is-edge-peek-right"
-              : ""
+              : edgePeek?.side === "top"
+                ? " is-edge-peek-top"
+                : ""
         }`}
         data-testid="pet-stage"
         style={

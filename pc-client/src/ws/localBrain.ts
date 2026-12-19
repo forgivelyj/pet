@@ -599,12 +599,20 @@ export class LocalPetBrain {
 
     if (name === "dnd_changed") {
       const enabled = Boolean(payload.enabled);
-      this.state = { ...this.state, dnd_mode: enabled };
+      const nextEmotion: Emotion =
+        !enabled && this.state.current_emotion === "sleepy"
+          ? "idle"
+          : this.state.current_emotion;
+      this.state = {
+        ...this.state,
+        dnd_mode: enabled,
+        current_emotion: nextEmotion,
+      };
       this.callbacks.onStateSync({ ...this.state });
       this.emitIntent({
         type: "intent",
         turn_id: turnId,
-        emotion: this.state.current_emotion,
+        emotion: nextEmotion,
         action: "none",
         speech_text: enabled ? "" : "免打扰已关闭，我回来啦~",
         is_final: true,

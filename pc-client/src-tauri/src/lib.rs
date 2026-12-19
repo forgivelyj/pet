@@ -650,6 +650,76 @@ fn glide_window_to(
     });
 }
 
+/// Executes a sequential chain of smooth window-position waypoints `(x, y, duration_ms)`
+/// on a single background thread so multi-beat choreography (e.g. crouch -> spring hop -> soft landing,
+/// or top-edge tuck -> brief turn pause -> drop down) runs cleanly and cancels on drag or newer glide.
+fn glide_window_waypoints(app: AppHandle, waypoints: Vec<(i32, i32, u64)>) {
+    if waypoints.is_empty() {
+        return;
+    }
+    let interaction = app.state::<OverlayInteractionState>();
+    let gen = interaction.next_glide_gen();
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let Ok(mut cur_pos) = window.outer_position() else {
+        return;
+    };
+
+    std::thread::spawn(move || {
+        for (target_x, target_y, duration_ms) in waypoints {
+            let start_x = cur_pos.x;
+            let start_y = cur_pos.y;
+            let dx = target_x - start_x;
+            let dy = target_y - start_y;
+
+            if duration_ms < 24 {
+                let state = app.state::<OverlayInteractionState>();
+                if state.current_glide_gen() != gen || state.is_drag_active() {
+                    return;
+                }
+                if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+                }
+                cur_pos = PhysicalPosition::new(target_x, target_y);
+                continue;
+            }
+
+            let start = Instant::now();
+            let total_sec = (duration_ms as f64 / 1000.0).max(0.024);
+            loop {
+                std::thread::sleep(Duration::from_millis(12));
+                let state = app.state::<OverlayInteractionState>();
+                if state.current_glide_gen() != gen || state.is_drag_active() {
+                    return;
+                }
+                let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                    return;
+                };
+                let t = (start.elapsed().as_secs_f64() / total_sec).clamp(0.0, 1.0);
+                // Smooth easeInOutSine for pause/settle, easeOutCubic for hops
+                let eased = if dx == 0 && dy == 0 {
+                    t
+                } else {
+                    1.0 - (1.0 - t).powi(3)
+                };
+                let nx = start_x + ((dx as f64) * eased).round() as i32;
+                let ny = start_y + ((dy as f64) * eased).round() as i32;
+                if dx != 0 || dy != 0 {
+                    let _ = win.set_position(PhysicalPosition::new(nx, ny));
+                }
+                if t >= 1.0 {
+                    if dx != 0 || dy != 0 {
+                        let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+                    }
+                    cur_pos = PhysicalPosition::new(target_x, target_y);
+                    break;
+                }
+            }
+        }
+    });
+}
+
 /// Returns the resolved side (`"left"` or `"right"`).
 #[tauri::command]
 fn move_to_screen_edge(
@@ -1018,15 +1088,66 @@ fn try_snap_perch_to_nearby_window(
     let mon_size = monitor.size();
     let cat_box = interaction.get_cat_visual_box();
 
-    // Priority 1: Bottom of screen (two paws clinging onto bottom edge, body hidden below)
+    // Priority 0: Top of screen -> upside-down peeking ("屏幕顶边倒挂暗中观察")
     let work_area = monitor.work_area();
+    let work_top = work_area.position.y;
     let work_bottom = work_area.position.y + work_area.size.height as i32;
     let cat_left_px = (cat_box.left * scale).round() as i32;
     let cat_w_px = (cat_box.width * scale).round().max(40.0) as i32;
     let cat_top_px = (cat_box.top * scale).round() as i32;
     let cat_h_px = (cat_box.height * scale).round().max(40.0) as i32;
+    let top_snap_px = (26.0 * scale).round() as i32;
+    if pos.y <= work_top + top_snap_px {
+        // Align the clinging top paws of peek_top.webp (y=0 inside the cat sprite) flush with work_top
+        let sprite_top_rel = cat_top_px + ((cat_h_px as f64) * 0.04).round() as i32;
+        let top_y = work_top - sprite_top_rel;
+        let target = window_perch::PerchTarget {
+            window_id: TASKBAR_PERCH_WINDOW_ID,
+            window_title: "顶屏边".to_string(),
+            perch_x: pos.x,
+            perch_y: top_y,
+            offset_x: 0,
+        };
+        interaction.set_roam_vx(0.0);
+        glide_window_to(app.clone(), target.perch_x, target.perch_y, 220, false);
+        perch_state.set_active(Some(target));
+        let _ = app.emit(
+            EVENT_SCREEN_EDGE_DOCKED,
+            serde_json::json!({ "edge": "top" }),
+        );
+        return Some(window_perch::WindowPerchChangedPayload {
+            perched: false,
+            window_title: None,
+        });
+    }
+
+    // Priority 1: Bottom of screen (2-tier: normal bottom -> cozy perch; pushed past eye level -> bottom peek!)
     let paw_bottom_y = pos.y + cat_top_px + cat_h_px;
+    let cat_eye_y = pos.y + cat_top_px + ((cat_h_px as f64) * 0.44).round() as i32;
     let edge_snap_px = (TASKBAR_PERCH_SNAP_DIST_LOGICAL * scale).round() as i32;
+    if cat_eye_y >= work_bottom - (10.0 * scale).round() as i32 {
+        // Deep bottom drag past eye level -> 180-deg bottom-edge peek ("底边暗中观察")
+        let peek_bottom_rel = cat_top_px + ((cat_h_px as f64) * 0.96).round() as i32;
+        let peek_y = work_bottom - peek_bottom_rel;
+        let target = window_perch::PerchTarget {
+            window_id: TASKBAR_PERCH_WINDOW_ID,
+            window_title: "底边探头".to_string(),
+            perch_x: pos.x,
+            perch_y: peek_y,
+            offset_x: 0,
+        };
+        interaction.set_roam_vx(0.0);
+        glide_window_to(app.clone(), target.perch_x, target.perch_y, 210, false);
+        perch_state.set_active(Some(target));
+        let _ = app.emit(
+            EVENT_SCREEN_EDGE_DOCKED,
+            serde_json::json!({ "edge": "bottom_peek" }),
+        );
+        return Some(window_perch::WindowPerchChangedPayload {
+            perched: false,
+            window_title: None,
+        });
+    }
     if (paw_bottom_y - work_bottom).abs() <= edge_snap_px || paw_bottom_y > work_bottom {
         // Align the cat's belly/hind-paw resting line (~85% down the perch sprite) right onto the bottom edge
         // so the belly sits snugly on the rim while the two front paws drape naturally over it
@@ -1159,17 +1280,59 @@ fn detach_window_perch(
     app: AppHandle,
     perch_state: State<'_, WindowPerchState>,
 ) -> Result<(), String> {
-    let was_bottom_dock = perch_state
-        .get_active()
-        .map(|t| t.window_id == TASKBAR_PERCH_WINDOW_ID && t.window_title == "屏幕底部")
-        .unwrap_or(false);
+    let active_title = perch_state.get_active().and_then(|t| {
+        if t.window_id == TASKBAR_PERCH_WINDOW_ID {
+            Some(t.window_title)
+        } else {
+            None
+        }
+    });
     if perch_state.clear_active() {
-        if was_bottom_dock {
+        if let Some(title) = active_title {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 if let Ok(pos) = window.outer_position() {
                     let scale = window.scale_factor().unwrap_or(1.0);
-                    let lift_px = (72.0 * scale).round() as i32;
-                    glide_window_to(app.clone(), pos.x, (pos.y - lift_px).max(0), 220, false);
+                    let work_top = window
+                        .current_monitor()
+                        .ok()
+                        .flatten()
+                        .map(|m| m.work_area().position.y)
+                        .unwrap_or(0);
+                    if title == "屏幕底部" {
+                        let lift_px = (72.0 * scale).round() as i32;
+                        glide_window_to(app.clone(), pos.x, (pos.y - lift_px).max(work_top), 220, false);
+                    } else if title == "底边探头" {
+                        // 1) Quick crouch behind bottom rim (110ms)
+                        // 2) Spring upward into a lively kitty hop (230ms, pose switches to sitting at 110ms)
+                        // 3) Soft cushion landing onto desktop (140ms)
+                        let crouch_y = pos.y + (22.0 * scale).round() as i32;
+                        let apex_y = (pos.y - (136.0 * scale).round() as i32).max(work_top);
+                        let land_y = (pos.y - (96.0 * scale).round() as i32).max(work_top);
+                        glide_window_waypoints(
+                            app.clone(),
+                            vec![
+                                (pos.x, crouch_y, 110),
+                                (pos.x, apex_y, 230),
+                                (pos.x, land_y, 140),
+                            ],
+                        );
+                    } else if title == "顶屏边" {
+                        // 1) Tuck upside-down head back behind top monitor rim (200ms)
+                        // 2) Brief turn-around pause hidden above rim (130ms)
+                        // 3) Hop down in upright sitting pose with soft landing bounce (240ms + 130ms)
+                        let tucked_y = pos.y - (124.0 * scale).round() as i32;
+                        let overshoot_y = work_top + (34.0 * scale).round() as i32;
+                        let settle_y = work_top + (18.0 * scale).round() as i32;
+                        glide_window_waypoints(
+                            app.clone(),
+                            vec![
+                                (pos.x, tucked_y, 200),
+                                (pos.x, tucked_y, 130),
+                                (pos.x, overshoot_y, 240),
+                                (pos.x, settle_y, 130),
+                            ],
+                        );
+                    }
                 }
             }
         }
