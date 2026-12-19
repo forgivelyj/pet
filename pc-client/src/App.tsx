@@ -1371,7 +1371,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         );
       } else if (zone === "chest") {
         emitPlayfulReaction(
-          "listening",
+          "surprised",
           "none",
           isDoubleTap
             ? "？干嘛老戳本喵这里呀，又不是铃铛喵~"
@@ -2168,6 +2168,18 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   // 6b-2. Two-stage passive sleep progression: Stage 1 sitting drowsy -> Stage 2 lying deep sleep
   useEffect(() => {
+    if (sleepStage !== "deep") {
+      return;
+    }
+    const shiftTimer = window.setInterval(() => {
+      setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
+    }, 30_000);
+    return () => {
+      window.clearInterval(shiftTimer);
+    };
+  }, [sleepStage]);
+
+  useEffect(() => {
     if (intentState.emotion !== "sleepy") {
       manualSleepActiveRef.current = false;
       setSleepStage("awake");
@@ -2939,8 +2951,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             walkCadence={
               isFishTeaseMode
                 ? fishChaseState.running
-                  ? 10.2
-                  : 6.2
+                  ? 11.5
+                  : 7.4
                 : escapeSprintRef.current.active
                   ? escapeSprintRef.current.cadenceRadPerSec
                   : 6.0

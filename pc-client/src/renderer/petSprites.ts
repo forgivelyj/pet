@@ -34,8 +34,12 @@ import walkLegHindFarUrl from "../assets/pet/walk_leg_hind_far.webp";
 import perchUrl from "../assets/pet/perch.webp";
 import sleepCurlUrl from "../assets/pet/sleep_curl.webp";
 import sleepLoafUrl from "../assets/pet/sleep_loaf.webp";
+import sleepYawnUrl from "../assets/pet/sleep_yawn.webp";
+import sleepCrouchUrl from "../assets/pet/sleep_crouch.webp";
 import sleepSettleUrl from "../assets/pet/sleep_settle.webp";
 import wakeStretchUrl from "../assets/pet/wake_stretch.webp";
+import earsBackUrl from "../assets/pet/ears_back.webp";
+import pawsTuckUrl from "../assets/pet/paws_tuck.webp";
 import dragScruffUrl from "../assets/pet/drag_scruff.webp";
 import dragFlailUrl from "../assets/pet/drag_flail.webp";
 import dragPoutUrl from "../assets/pet/drag_pout.webp";
@@ -390,12 +394,28 @@ export function getCowCatDeepSleepSprite(
   return isSpriteReady(img) ? img : null;
 }
 
-/** Returns the loaded sleep/wake transition sprite (`"settle"` crouch-tuck or `"wake_stretch"` morning stretch). */
+/** Returns the loaded sleep/wake transition sprite (`"yawn"`, `"crouch"`, `"settle"`, or `"wake_stretch"`). */
 export function getCowCatSleepTransitionSprite(
-  kind: "settle" | "wake_stretch",
+  kind: "yawn" | "crouch" | "settle" | "wake_stretch",
+): HTMLImageElement | null {
+  const url =
+    kind === "yawn"
+      ? sleepYawnUrl
+      : kind === "crouch"
+        ? sleepCrouchUrl
+        : kind === "settle"
+          ? sleepSettleUrl
+          : wakeStretchUrl;
+  const img = ensureLazyImg(url, "shared");
+  return isSpriteReady(img) ? img : null;
+}
+
+/** Returns the loaded hand-painted Classic micro-pose sprite (`"ears_back"` or `"paws_tuck"`). */
+export function getCowCatMicroPoseSprite(
+  kind: "ears_back" | "paws_tuck",
 ): HTMLImageElement | null {
   const img = ensureLazyImg(
-    kind === "settle" ? sleepSettleUrl : wakeStretchUrl,
+    kind === "ears_back" ? earsBackUrl : pawsTuckUrl,
     "shared",
   );
   return isSpriteReady(img) ? img : null;

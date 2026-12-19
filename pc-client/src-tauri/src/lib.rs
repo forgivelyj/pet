@@ -834,18 +834,18 @@ fn spawn_smooth_roam_mover(app: AppHandle) {
                 if !over_ui && dist > stop_radius {
                     let facing = if dx >= 0.0 { 1 } else { -1 };
                     let dist_logical = (dist - stop_radius) / scale;
-                    // Slow/nearby teaser wand -> calm 4-beat walk; fast/far wand -> bounding gallop run (with hysteresis)
+                    // Stay in brisk 4-beat walk for gentle/medium teasing; break into fast gallop only when far or whisked quickly
                     let running = if last_chase_running {
-                        !(dist_logical < 95.0 && smooth_cursor_speed < 170.0)
+                        !(dist_logical < 185.0 && smooth_cursor_speed < 320.0)
                     } else {
-                        dist_logical >= 135.0 || smooth_cursor_speed >= 260.0
+                        dist_logical >= 260.0 || smooth_cursor_speed >= 480.0
                     };
                     let speed_px_per_sec = if running {
-                        let run_factor = (dist_logical / 180.0).clamp(0.68, 1.0);
-                        335.0 * scale * run_factor
+                        let run_factor = (dist_logical / 240.0).clamp(0.76, 1.0);
+                        430.0 * scale * run_factor
                     } else {
-                        let walk_factor = (dist_logical / 135.0).clamp(0.55, 1.0);
-                        152.0 * scale * walk_factor
+                        let walk_factor = (dist_logical / 190.0).clamp(0.62, 1.0);
+                        215.0 * scale * walk_factor
                     };
                     chase_accum_x += (dx / dist) * speed_px_per_sec * dt;
                     chase_accum_y += (dy / dist) * speed_px_per_sec * dt;
