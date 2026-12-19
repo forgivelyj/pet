@@ -2142,6 +2142,20 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         idle_seconds: 900,
       });
 
+      const isPerchedNow =
+        isPerchedOnWindowRef.current || edgePeekRef.current?.side === "bottom";
+      if (isPerchedNow) {
+        setSleepPhase("none");
+        setDeepSleepPose(selectDeepSleepPose());
+        setSleepStage("deep");
+        emitPlayfulReaction(
+          "sleepy",
+          "none",
+          "本喵就在这儿闭眼打个盹，有事叫我喵~ 💤",
+        );
+        return;
+      }
+
       // Stage 0: Calmly close eyes in place (zero squash/head-drop)
       setSleepStage("drowsy");
       setSleepPhase("closing_eyes");

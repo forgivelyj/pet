@@ -3180,6 +3180,9 @@ export function PetCanvas({
         !opts.isWalking &&
         !opts.isDragging &&
         !peekSprite &&
+        !isPerchDndSleep &&
+        !isBottomEdgePeek &&
+        !opts.isPerched &&
         opts.sleepPhase === "settling"
           ? getCowCatSleepTransitionSprite("crouch")
           : null;
@@ -3194,6 +3197,9 @@ export function PetCanvas({
         !opts.isWalking &&
         !opts.isDragging &&
         !peekSprite &&
+        !isPerchDndSleep &&
+        !isBottomEdgePeek &&
+        !opts.isPerched &&
         activeNativeOutfit === "classic" &&
         opts.sleepPhase === "closing_eyes" &&
         lidP >= 0.34 &&
@@ -3322,18 +3328,20 @@ export function PetCanvas({
       }
 
       if (nextSprite && nextSprite !== activeSprite) {
-        const isBlinkOrWalkSwap =
+        const isCrispSwap =
           usingWalkVisual ||
           usingDragSprite ||
-          (!isMajorPoseTransition &&
-            !usingSleepTransitionSprite &&
-            !usingDeepSleepSprite &&
+          isMajorPoseTransition ||
+          usingDeepSleepSprite ||
+          sleepCrouchSprite !== null ||
+          wakeStretchSprite !== null ||
+          (!usingSleepTransitionSprite &&
             !usingMicroPoseSprite &&
             activeEmotion === "idle" &&
             effectiveEmotion === "idle" &&
             !usingPerchSprite &&
             !usingPeekSprite);
-        if (isBlinkOrWalkSwap || !activeSprite) {
+        if (isCrispSwap || !activeSprite) {
           prevSprite = null;
           activeSprite = nextSprite;
           blendProgress = 1;
@@ -3341,17 +3349,7 @@ export function PetCanvas({
           prevSprite = activeSprite;
           activeSprite = nextSprite;
           blendProgress = 0;
-          blendDurationSec = usingDeepSleepSprite
-            ? 1.15
-            : sleepCrouchSprite !== null
-              ? 0.78
-              : wakeStretchSprite !== null
-                ? 0.52
-                : inSleepChoreography
-                  ? 0.45
-                  : isMajorPoseTransition
-                    ? 0.34
-                    : 0.18;
+          blendDurationSec = inSleepChoreography ? 0.32 : 0.18;
         }
         activeEmotion = effectiveEmotion;
       } else if (activeEmotion === null && nextSprite) {
