@@ -118,6 +118,50 @@ jobs:
         shell: bash
         run: echo "version=$(node -p "require('./pc-client/package.json').version")" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare Windows portable package
+        if: matrix.label == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.app_version.outputs.version }}"
+          $outDir = "pc-client/src-tauri/target/portable"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $exe = Get-ChildItem -Path "pc-client/src-tauri/target" -Recurse -Filter "pet-pc-client.exe" |
+            Where-Object { $_.FullName -match "\\release\\pet-pc-client\.exe$" } |
+            Select-Object -First 1
+          if (-not $exe) {
+            throw "Could not find compiled pet-pc-client.exe"
+          }
+          Copy-Item -Path $exe.FullName -Destination (Join-Path $outDir "AI Desktop Pet.exe") -Force
+
+          $readme = @"
+          AI Desktop Pet v$ver（Windows 绿色免安装体验版）
+          ================================================
+
+          【启动方法】
+          1. 将本压缩包完整解压到任意文件夹。
+          2. 直接双击运行「AI Desktop Pet.exe」即可，无需安装。
+
+          【如遇到 Windows 蓝色提示框（未知发布者）】
+          由于当前为早期免费体验版，尚未购买商业代码签名证书，首次运行可能会弹出
+          「Windows 已保护你的电脑」提示框。
+          请点击弹窗里的【更多信息】→【仍要运行】即可正常启动。
+
+          【基本玩法提示】
+          - 互动部位：可点击/抚摸猫咪的头顶、耳朵、眼睛、鼻子、胡子、下巴、胸口、爪子、尾巴、肚子等不同部位。
+          - 贴边玩法：
+            * 拖到应用窗口顶部或屏幕底边 → 乖巧趴着看你
+            * 继续往屏幕底边深拖过眼睛位置 → 底边探头暗中观察
+            * 拖到屏幕最顶边 → 倒挂暗中观察
+            * 拖到屏幕左/右边 → 屏边探头
+            * 双击猫咪小脑袋或直接拖回桌面即可切回正常坐姿
+          - 快捷栏：悬浮在猫咪下方，可使用对话/语音、逗猫棒、换装、勿扰睡眠、设置等功能。
+          - AI 对话与语音：在「设置」中可配置大模型接口或连接 pet-core 后端。
+
+          祝玩得开心喵~
+          "@
+          $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+          [System.IO.File]::WriteAllText((Join-Path $outDir "使用说明.txt"), $readme, $utf8Bom)
+
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -129,5 +173,14 @@ jobs:
             pc-client/src-tauri/target/**/release/bundle/deb/*.deb
             pc-client/src-tauri/target/**/release/bundle/rpm/*.rpm
             pc-client/src-tauri/target/**/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows portable package
+        if: matrix.label == 'windows-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-desktop-pet-v${{ steps.app_version.outputs.version }}-windows-x64-portable
+          path: pc-client/src-tauri/target/portable/
           if-no-files-found: error
           retention-days: 14
