@@ -1328,36 +1328,36 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         return;
       }
 
-      // Edge peeking (left/right/top/bottom_peek) only exposes the head, so respond with peek-appropriate copy on single tap
+      // Edge peeking (left/right/top/bottom_peek): simple gentle blink + ask to return to desktop
       if (activeEdge && activeEdge.side !== "bottom") {
         emitPlayfulReaction(
           "idle",
-          "nod",
-          activeEdge.side === "top"
-            ? "倒挂暗中观察中~ 按住我拖下来或双击就能回桌面喵！"
-            : activeEdge.side === "bottom_peek"
-              ? "底边暗中观察中~ 双击或把我拖上来就回桌面喵！"
-              : "被你点到小脑袋啦~ 双击我我就慢慢走出来陪你喵！",
+          "none",
+          "喵~ 回到桌面陪你玩吗？（双击我就跳回来啦！）",
+        );
+        return;
+      }
+
+      // Perched face taps (including head): simple gentle blink + ask to return to desktop (no weird ear twitch)
+      const isPerchPose = activeEdge?.side === "bottom" || isPerchedOnWindowRef.current;
+      if (
+        isPerchPose &&
+        (zone === "eye_left" ||
+          zone === "eye_right" ||
+          zone === "nose" ||
+          zone === "ears" ||
+          zone === "head")
+      ) {
+        emitPlayfulReaction(
+          "idle",
+          "none",
+          "喵~ 回到桌面陪你玩吗？（双击我就跳回来啦！）",
         );
         return;
       }
 
       if (zone === "head") {
         // Head pats are already handled via onPetHead (L1/L2 pipeline).
-        return;
-      }
-
-      // Single-eye wink and nose-scrunch render in sitting pose; whiskers & chin work in both sitting and perched!
-      const isPerchPose = activeEdge?.side === "bottom" || isPerchedOnWindowRef.current;
-      if (
-        isPerchPose &&
-        (zone === "eye_left" || zone === "eye_right" || zone === "nose")
-      ) {
-        emitPlayfulReaction(
-          "idle",
-          "nod",
-          "本喵正乖乖趴着看你呢~ 双击我我就跳回桌面坐好喵！",
-        );
         return;
       }
 

@@ -1726,12 +1726,12 @@ function drawPetFrame(
         ctx.restore();
       } else if (
         !options.usingMicroPoseSprite &&
-        (options.costumeMode === "sitting" || options.costumeMode === "perch") &&
+        options.costumeMode === "sitting" &&
         options.earFlutterSec > 0.01 &&
         isDrawable(sprite)
       ) {
-        // Fallback subtle ear-tip twitch for hatted outfits / perch (no dark shadow blob, skull crown locked)
-        const isPerchEars = options.costumeMode === "perch";
+        // Fallback subtle ear-tip twitch for hatted outfits (no dark shadow blob, skull crown locked)
+        const isPerchEars = false;
         const earDefs = isPerchEars
           ? [
               {
@@ -3804,6 +3804,23 @@ export function PetCanvas({
           spawnParticles(x, y - 8, [
             { symbol: "💤", color: "#f3d580", size: 15 },
           ]);
+          onTouchZone?.(zone, isDoubleTap);
+          return;
+        }
+        const activePeek = renderOptsRef.current.edgePeek;
+        const isEdgeHeadPeek = activePeek !== null && activePeek.side !== "bottom";
+        const isPerchedPose =
+          renderOptsRef.current.isPerched || activePeek?.side === "bottom";
+        if (
+          isEdgeHeadPeek ||
+          (isPerchedPose &&
+            (zone === "eye_left" ||
+              zone === "eye_right" ||
+              zone === "nose" ||
+              zone === "ears" ||
+              zone === "head"))
+        ) {
+          winkRef.current = { side: "left", remainingSec: 0.42 };
           onTouchZone?.(zone, isDoubleTap);
           return;
         }
