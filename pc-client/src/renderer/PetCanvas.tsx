@@ -119,6 +119,8 @@ export interface PetCanvasProps {
   sleepPhase?: "none" | "closing_eyes" | "undressing" | "settling" | "waking_up";
   /** Selected lying deep-sleep pose (`"curl"` or `"loaf"`). */
   deepSleepPose?: DeepSleepPose;
+  /** Relaxed awake desktop idle posture (`"sit"`, `"crouch"`, or occasional `"yawn"`). */
+  idlePosture?: "sit" | "crouch" | "yawn";
   /** Horizontal facing direction (`1` = default right, `-1` = mirrored left). */
   facingDir?: -1 | 1;
   /** Continuous walk gait phase in radians (Phase 2 + Phase 3). */
@@ -1160,6 +1162,8 @@ function drawPetFrame(
     isBottomEdgePeek?: boolean;
     isSleepLoaf?: boolean;
     isSleepCrouch?: boolean;
+    dreamTwitchSec?: number;
+    dreamBubble?: { progress: number; icon: "fish" | "music" | "heart" } | null;
     rotateSprite180?: boolean;
     hideGroundShadow?: boolean;
     sprite: CanvasImageSource | null;
@@ -1363,9 +1367,21 @@ function drawPetFrame(
   const pawsAnchorY = g.bodyH * (isDeepSleepMode ? 0.42 : 0.62);
   const breathAnchorCompY = options.isDragging ? 0 : (1 - finalScaleY) * pawsAnchorY;
 
+  // Subtle, realistic dream micro-twitch (~1.5 deg) while deeply asleep
+  const dreamTwitchSec = isDeepSleepMode && !options.isDragging ? (options.dreamTwitchSec ?? 0) : 0;
+  const dreamTwitchNorm = clamp(dreamTwitchSec / 0.48, 0, 1);
+  const dreamTwitchWave =
+    dreamTwitchNorm > 0
+      ? Math.sin((1 - dreamTwitchNorm) * Math.PI * 3.0) *
+        Math.sin((1 - dreamTwitchNorm) * Math.PI)
+      : 0;
+  const dreamTwitchOffsetX = dreamTwitchWave * 1.1;
+  const dreamTwitchOffsetY = -Math.abs(dreamTwitchWave) * 0.9;
+  const dreamTwitchRotRad = dreamTwitchWave * 0.026;
+
   ctx.save();
   ctx.translate(
-    g.cx + effectiveBodyOffsetX + pawShakeOffsetX + perchTailOffsetX,
+    g.cx + effectiveBodyOffsetX + pawShakeOffsetX + perchTailOffsetX + dreamTwitchOffsetX,
     g.cy +
       effectiveBodyOffsetY +
       dragLiftY +
@@ -1375,7 +1391,8 @@ function drawPetFrame(
       hindJumpLiftY +
       noseLiftY +
       settleOffsetY +
-      poseTransOffsetY,
+      poseTransOffsetY +
+      dreamTwitchOffsetY,
   );
   ctx.rotate(
     effectiveBodyRotationRad +
@@ -1387,7 +1404,8 @@ function drawPetFrame(
       perchTailTiltRad +
       undressSwayRad +
       settleTiltRad +
-      poseTransTiltRad,
+      poseTransTiltRad +
+      dreamTwitchRotRad,
   );
   ctx.scale(finalScaleX, finalScaleY);
 
@@ -1689,7 +1707,7 @@ function drawPetFrame(
         const chinRot = chinEnv * Math.sin((1 - chinNorm) * Math.PI * 2.2) * 0.045;
         const chinDy = chinEnv * 0.6;
 
-        // Curious sideways head-tilt ("歪头杀 ？") when poking the chest beside the bell
+        // Curious sideways head-tilt ("歪头杀 ？") — gentle 4.3-deg tilt with collar-hugging curved seam
         const curiousElapsed = clamp(1 - options.curiousTiltSec / 0.95, 0, 1);
         const curiousEnv =
           options.curiousTiltSec <= 0
@@ -1699,28 +1717,37 @@ function drawPetFrame(
               : curiousElapsed < 0.72
                 ? 1
                 : clamp((1 - curiousElapsed) / 0.28, 0, 1);
-        const curiousRot = curiousEnv * 0.16;
+        const curiousRot = curiousEnv * 0.075;
 
-        // Pass 1: Planted torso & collar extending +10px above neckSplitY so no seam can ever open
+        // Pass 1: Planted torso & collar extending generously above neckSplitY so no seam can ever open
         ctx.save();
         ctx.beginPath();
         ctx.rect(
           drawX - 4,
-          neckSplitY - 10,
+          neckSplitY - 16,
           spriteSize + 8,
-          drawY + spriteSize - (neckSplitY - 10) + 8,
+          drawY + spriteSize - (neckSplitY - 16) + 8,
         );
         ctx.clip();
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
         ctx.restore();
 
-        // Pass 2: Head gently nodding / purring / tilting curiously around the lower neck pivot
+        // Pass 2: Head gently nodding / purring / tilting along a soft curved arc hugging the upper collar
         ctx.save();
         ctx.translate(pivotX, pivotY + headDy + chinDy);
         ctx.rotate(headRot + chinRot + curiousRot);
         ctx.translate(-pivotX, -pivotY);
         ctx.beginPath();
-        ctx.rect(drawX - 4, drawY - 8, spriteSize + 8, neckSplitY - drawY + 8);
+        ctx.moveTo(drawX - 4, drawY - 8);
+        ctx.lineTo(drawX + spriteSize + 4, drawY - 8);
+        ctx.lineTo(drawX + spriteSize + 4, neckSplitY - spriteSize * 0.025);
+        ctx.quadraticCurveTo(
+          pivotX,
+          neckSplitY + spriteSize * 0.048,
+          drawX - 4,
+          neckSplitY - spriteSize * 0.025,
+        );
+        ctx.closePath();
         ctx.clip();
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
         ctx.restore();
@@ -2222,6 +2249,80 @@ function drawPetFrame(
         (options.drowsyEyelidProgress >= 0.72 || Boolean(options.isBlinking)));
     drawEmotionEffects(ctx, frame, g, { suppressZzz: !eyesClosedForSleep });
 
+    // 2s-d2. Cute silent dream bubble ("做梦泡泡") during deep sleep
+    if (isDeepSleepMode && options.dreamBubble && !options.isDragging) {
+      const p = clamp(options.dreamBubble.progress, 0, 1);
+      const fadeIn = clamp(p / 0.18, 0, 1);
+      const fadeOut = clamp((1 - p) / 0.24, 0, 1);
+      const alpha = fadeIn * fadeOut * 0.94;
+      if (alpha > 0.02) {
+        const floatY = -p * g.unit * 0.08 + Math.sin(p * Math.PI * 2.5) * 1.6;
+        const bx = -g.bodyW * 0.34;
+        const by = -g.bodyH * 0.56 + floatY;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.shadowColor = "rgba(91, 70, 54, 0.16)";
+        ctx.shadowBlur = 5;
+        ctx.shadowOffsetY = 2;
+
+        // Thought trail dots
+        ctx.fillStyle = "rgba(255, 250, 240, 0.95)";
+        ctx.strokeStyle = "rgba(176, 146, 114, 0.75)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(bx + 13, by + 18, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(bx + 8, by + 12, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Main soft dream cloud
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 14.5, 11.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tiny icon inside dream bubble (fish / music / heart)
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        if (options.dreamBubble.icon === "fish") {
+          ctx.fillStyle = "#d4a24c";
+          ctx.strokeStyle = "#7c5822";
+          ctx.lineWidth = 0.9;
+          // Fish body
+          ctx.beginPath();
+          ctx.ellipse(bx - 1.5, by, 5.2, 3.1, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // Fish tail
+          ctx.beginPath();
+          ctx.moveTo(bx + 3.2, by);
+          ctx.lineTo(bx + 7.2, by - 3.0);
+          ctx.lineTo(bx + 7.2, by + 3.0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Tiny eye dot
+          ctx.fillStyle = "#3a2a20";
+          ctx.beginPath();
+          ctx.arc(bx - 3.6, by - 0.5, 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.font = `700 12px "Georgia", Inter, serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle =
+            options.dreamBubble.icon === "heart" ? "#e57a8a" : "#c6923a";
+          ctx.fillText(options.dreamBubble.icon === "heart" ? "♥" : "♪", bx, by + 0.5);
+        }
+        ctx.restore();
+      }
+    }
+
     // 2s-e. Subtle quiet-mode badge when dndMode is active (omitted in deep sleep where Zzz suffices)
     if (options.dndMode && !isDeepSleepMode) {
       drawDndBadge(ctx, g);
@@ -2700,6 +2801,7 @@ export function PetCanvas({
   sleepStage = "awake",
   sleepPhase = "none",
   deepSleepPose = "curl",
+  idlePosture = "sit",
   facingDir = 1,
   walkPhaseRad = 0,
   walkCadence = 6.0,
@@ -2737,6 +2839,7 @@ export function PetCanvas({
     sleepStage,
     sleepPhase,
     deepSleepPose,
+    idlePosture,
     facingDir,
     walkPhaseRad,
     walkCadence,
@@ -2756,6 +2859,7 @@ export function PetCanvas({
     sleepStage,
     sleepPhase,
     deepSleepPose,
+    idlePosture,
     facingDir,
     walkPhaseRad,
     walkCadence,
@@ -2920,6 +3024,10 @@ export function PetCanvas({
     let rafId = 0;
     let lastTimeMs: number | null = null;
     let cancelled = false;
+    let dreamTwitchSec = 0;
+    let dreamBubble: { ageSec: number; maxAgeSec: number; icon: "fish" | "music" | "heart" } | null =
+      null;
+    let nextDreamCountdownSec = 10 + Math.random() * 8;
 
     // Smooth sprite cross-fade state (only for emotion-to-emotion transitions;
     // pixel-aligned idle <-> blink swaps directly with zero alpha dip).
@@ -3176,6 +3284,17 @@ export function PetCanvas({
           : null;
       const lidP = drowsyEyelidProgressRef.current;
       const inSleepChoreography = opts.sleepPhase !== "none";
+      const isAwakeDesktopIdle =
+        !opts.isWalking &&
+        !opts.isDragging &&
+        !peekSprite &&
+        !isPerchDndSleep &&
+        !isBottomEdgePeek &&
+        !opts.isPerched &&
+        !opts.dndMode &&
+        !inSleepChoreography &&
+        opts.sleepStage === "awake" &&
+        effectiveEmotion === "idle";
       const sleepCrouchSprite =
         !opts.isWalking &&
         !opts.isDragging &&
@@ -3183,7 +3302,8 @@ export function PetCanvas({
         !isPerchDndSleep &&
         !isBottomEdgePeek &&
         !opts.isPerched &&
-        opts.sleepPhase === "settling"
+        (opts.sleepPhase === "settling" ||
+          (isAwakeDesktopIdle && opts.idlePosture === "crouch"))
           ? getCowCatSleepTransitionSprite("crouch")
           : null;
       const wakeStretchSprite =
@@ -3201,9 +3321,8 @@ export function PetCanvas({
         !isBottomEdgePeek &&
         !opts.isPerched &&
         activeNativeOutfit === "classic" &&
-        opts.sleepPhase === "closing_eyes" &&
-        lidP >= 0.34 &&
-        lidP < 0.72
+        ((opts.sleepPhase === "closing_eyes" && lidP >= 0.34 && lidP < 0.72) ||
+          (isAwakeDesktopIdle && opts.idlePosture === "yawn"))
           ? getCowCatSleepTransitionSprite("yawn")
           : null;
       const sleepTransitionSprite =
@@ -3466,6 +3585,33 @@ export function PetCanvas({
           ? getCowCatSprite("sleepy", false, activeNativeOutfit)
           : null;
 
+      // Silent dream micro-twitch & cute dream bubble every 12-20s while deeply asleep
+      if (usingDeepSleepSprite && !opts.isDragging) {
+        if (dreamTwitchSec > 0) {
+          dreamTwitchSec = Math.max(0, dreamTwitchSec - dtSec);
+        }
+        if (dreamBubble) {
+          dreamBubble.ageSec += dtSec;
+          if (dreamBubble.ageSec >= dreamBubble.maxAgeSec) {
+            dreamBubble = null;
+          }
+        }
+        nextDreamCountdownSec -= dtSec;
+        if (nextDreamCountdownSec <= 0) {
+          dreamTwitchSec = 0.48;
+          if (Math.random() < 0.72) {
+            const roll = Math.random();
+            const icon: "fish" | "music" | "heart" =
+              roll < 0.5 ? "fish" : roll < 0.8 ? "music" : "heart";
+            dreamBubble = { ageSec: 0, maxAgeSec: 2.8, icon };
+          }
+          nextDreamCountdownSec = 12 + Math.random() * 8;
+        }
+      } else {
+        dreamTwitchSec = 0;
+        dreamBubble = null;
+      }
+
       drawPetFrame(ctx, logicalW, logicalH, frame, {
         dndMode: opts.dndMode,
         connected: opts.connected,
@@ -3508,6 +3654,13 @@ export function PetCanvas({
         isBottomEdgePeek,
         isSleepLoaf: usingDeepSleepSprite && opts.deepSleepPose === "loaf",
         isSleepCrouch: sleepCrouchSprite !== null,
+        dreamTwitchSec,
+        dreamBubble: dreamBubble
+          ? {
+              progress: clamp(dreamBubble.ageSec / dreamBubble.maxAgeSec, 0, 1),
+              icon: dreamBubble.icon,
+            }
+          : null,
         rotateSprite180: isBottomPeekHead,
         hideGroundShadow: isVerticalEdgePeek || isSideEdgePeek,
         sprite: nextSprite ?? activeSprite,

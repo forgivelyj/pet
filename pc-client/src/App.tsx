@@ -2066,6 +2066,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [deepSleepPose, setDeepSleepPose] = useState<DeepSleepPose>(() =>
     selectDeepSleepPose(),
   );
+  const [idlePosture, setIdlePosture] = useState<"sit" | "crouch" | "yawn">("sit");
   const manualSleepActiveRef = useRef(false);
   const sleepSeqTimersRef = useRef<number[]>([]);
 
@@ -2123,7 +2124,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       emitPlayfulReaction(
         "idle",
         "none",
-        "唔…伸个大懒腰，睡得好香呀喵~ 要不要帮本喵挑身衣服穿呢？☀",
+        ENABLE_WARDROBE_FOR_BASE_RELEASE
+          ? "唔…伸个大懒腰，睡得好香呀喵~ 要不要帮本喵挑身衣服穿呢？☀"
+          : "唔…伸个大懒腰，睡得好香呀喵~ 今天也要一起玩哦 ☀",
       );
       const tAwake = window.setTimeout(() => {
         setSleepPhase("none");
@@ -2156,54 +2159,30 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         return;
       }
 
-      // Stage 0: Calmly close eyes in place (zero squash/head-drop)
+      // Calm eye-close (850ms) -> directly into lying deep sleep (crisp & natural, no clunky multi-step transition)
+      const isDressed = resolveCostumePreset(appSettings.costume) !== "classic";
       setSleepStage("drowsy");
       setSleepPhase("closing_eyes");
       emitPlayfulReaction(
         "sleepy",
         "none",
-        "哈欠~ 本喵准备闭眼睡一会儿啦喵~",
+        isDressed
+          ? "先把礼服收好，舒舒服服睡一觉喵~ 💤"
+          : "找个暖和的姿势蜷起来，舒舒服服睡一觉喵~ 💤",
       );
+      if (isDressed) {
+        const tStrip = window.setTimeout(() => {
+          if (!manualSleepActiveRef.current) {
+            return;
+          }
+          handleSaveAppSettings({
+            ...appSettings,
+            costume: { ...COSTUME_PRESETS.classic },
+          });
+        }, 420);
+        sleepSeqTimersRef.current.push(tStrip);
+      }
 
-      // Stage 1: Quietly tuck away outfit (if dressed) while eyes stay peacefully closed
-      const isDressed = resolveCostumePreset(appSettings.costume) !== "classic";
-      const tUndress = window.setTimeout(() => {
-        if (!manualSleepActiveRef.current) {
-          return;
-        }
-        setSleepPhase("undressing");
-        emitPlayfulReaction(
-          "sleepy",
-          "none",
-          isDressed
-            ? "先把礼服收好，舒舒服服趴下睡一觉喵~ 💤"
-            : "找个暖和的姿势蜷起来，舒舒服服睡一觉喵~ 💤",
-        );
-        if (isDressed) {
-          const tStrip = window.setTimeout(() => {
-            if (!manualSleepActiveRef.current) {
-              return;
-            }
-            handleSaveAppSettings({
-              ...appSettings,
-              costume: { ...COSTUME_PRESETS.classic },
-            });
-          }, 420);
-          sleepSeqTimersRef.current.push(tStrip);
-        }
-      }, 1450);
-      sleepSeqTimersRef.current.push(tUndress);
-
-      // Stage 2: Slow transition into crouch-and-tuck pose (sleep_crouch.webp, held 1450ms)
-      const tSettle = window.setTimeout(() => {
-        if (!manualSleepActiveRef.current) {
-          return;
-        }
-        setSleepPhase("settling");
-      }, isDressed ? 2550 : 2150);
-      sleepSeqTimersRef.current.push(tSettle);
-
-      // Stage 3: Extra-slow, gentle transition from crouch -> lying deep sleep
       const tDeep = window.setTimeout(() => {
         if (!manualSleepActiveRef.current) {
           return;
@@ -2211,7 +2190,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setSleepPhase("none");
         setDeepSleepPose(selectDeepSleepPose());
         setSleepStage("deep");
-      }, isDressed ? 4000 : 3600);
+      }, 850);
       sleepSeqTimersRef.current.push(tDeep);
     }
   }, [
@@ -2306,7 +2285,26 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     interactionTick,
   ]);
 
-  // 6b-2. Keep the chosen deep-sleep pose calm and steady until woken (no continuous pose switching)
+  // 6b-2. Calmly alternate deep-sleep pose (curl <-> loaf) every 3-5 minutes
+  useEffect(() => {
+    if (sleepStage !== "deep") {
+      return;
+    }
+    let timerId: number | null = null;
+    const scheduleNextShift = () => {
+      const delayMs = 180_000 + Math.round(Math.random() * 120_000);
+      timerId = window.setTimeout(() => {
+        setDeepSleepPose((prev) => (prev === "curl" ? "loaf" : "curl"));
+        scheduleNextShift();
+      }, delayMs);
+    };
+    scheduleNextShift();
+    return () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [sleepStage]);
 
   useEffect(() => {
     if (intentState.emotion !== "sleepy" || noseSquintActiveRef.current) {
@@ -2522,6 +2520,81 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     walkPhaseRad: 0,
     previewOffsetX: 0,
   });
+
+  // 6b-3. Relaxed awake desktop idle: alternate sit <-> crouch every 60-90s with occasional gentle yawn
+  useEffect(() => {
+    const canIdleVary =
+      sleepStage === "awake" &&
+      sleepPhase === "none" &&
+      !petState.dnd_mode &&
+      intentState.emotion === "idle" &&
+      !intentState.isStreaming &&
+      !isSpeaking &&
+      !isRecording &&
+      !isDraggingPet &&
+      !isPerchedOnWindow &&
+      edgePeek === null &&
+      !isFishTeaseMode &&
+      !roamUi.isWalking;
+
+    if (!canIdleVary) {
+      setIdlePosture("sit");
+      return;
+    }
+
+    let cancelled = false;
+    let mainTimer: number | null = null;
+    let yawnEndTimer: number | null = null;
+
+    const scheduleNext = () => {
+      const delayMs = 60_000 + Math.round(Math.random() * 30_000);
+      mainTimer = window.setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        setIdlePosture((prev) => {
+          if (prev === "crouch") {
+            return "sit";
+          }
+          if (Math.random() < 0.35) {
+            yawnEndTimer = window.setTimeout(() => {
+              if (!cancelled) {
+                setIdlePosture("sit");
+              }
+            }, 1850);
+            return "yawn";
+          }
+          return "crouch";
+        });
+        scheduleNext();
+      }, delayMs);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (mainTimer !== null) {
+        window.clearTimeout(mainTimer);
+      }
+      if (yawnEndTimer !== null) {
+        window.clearTimeout(yawnEndTimer);
+      }
+    };
+  }, [
+    sleepStage,
+    sleepPhase,
+    petState.dnd_mode,
+    intentState.emotion,
+    intentState.isStreaming,
+    isSpeaking,
+    isRecording,
+    isDraggingPet,
+    isPerchedOnWindow,
+    edgePeek,
+    isFishTeaseMode,
+    roamUi.isWalking,
+    interactionTick,
+  ]);
 
   const canRoamNow =
     roamingEnabled &&
@@ -3102,6 +3175,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             sleepStage={sleepStage}
             sleepPhase={sleepPhase}
             deepSleepPose={deepSleepPose}
+            idlePosture={idlePosture}
             facingDir={isFishTeaseMode ? fishChaseState.facing : roamUi.facing}
             walkPhaseRad={roamUi.walkPhaseRad}
             walkCadence={
