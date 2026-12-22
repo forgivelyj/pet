@@ -34,6 +34,8 @@ import perchUrl from "../assets/pet/perch.webp";
 import sleepCurlUrl from "../assets/pet/sleep_curl.webp";
 import sleepLoafUrl from "../assets/pet/sleep_loaf.webp";
 import sleepYawnUrl from "../assets/pet/sleep_yawn.webp";
+import yawnMouthUrl from "../assets/pet/yawn_mouth.webp";
+import grumpyUrl from "../assets/pet/grumpy.webp";
 import sleepCrouchUrl from "../assets/pet/sleep_crouch.webp";
 import sleepSettleUrl from "../assets/pet/sleep_settle.webp";
 import wakeStretchUrl from "../assets/pet/wake_stretch.webp";
@@ -322,6 +324,18 @@ export function getCowCatSleepTransitionSprite(
           ? sleepSettleUrl
           : wakeStretchUrl;
   const img = ensureLazyImg(url, "shared");
+  return isSpriteReady(img) ? img : null;
+}
+
+/** Returns the modular soft-feathered open-mouth yawn overlay sprite (fits sitting, crouch & perched poses). */
+export function getCowCatYawnMouthSprite(): HTMLImageElement | null {
+  const img = ensureLazyImg(yawnMouthUrl, "shared");
+  return isSpriteReady(img) ? img : null;
+}
+
+/** Returns the tail-free mildly grumpy sitting sprite for the double-tail-poke floor-thump reaction. */
+export function getCowCatGrumpySprite(): HTMLImageElement | null {
+  const img = ensureLazyImg(grumpyUrl, "shared");
   return isSpriteReady(img) ? img : null;
 }
 

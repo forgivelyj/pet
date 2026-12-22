@@ -997,6 +997,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   }>({ active: false, isRunning: false, facing: 1, phaseRad: 0, cadenceRadPerSec: 8.6 });
   const lastWalkedAtMsRef = useRef<number>(0);
   const [feedTriggerKey, setFeedTriggerKey] = useState(0);
+  const [tailThumpTriggerKey, setTailThumpTriggerKey] = useState(0);
 
   const clearEdgePeekTimers = useCallback(() => {
     for (const id of edgePeekTimersRef.current) {
@@ -1162,7 +1163,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         lastSentRoamVxRef.current = walkDir * 72;
         void tauriBridge.setRoamVelocity(walkDir * 72);
       }
-      emitPlayfulReaction("shy", "none", line);
+      emitPlayfulReaction("idle", "none", line);
 
       const tStop = window.setTimeout(() => {
         escapeSprintRef.current.active = false;
@@ -1281,6 +1282,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     lastMs: 0,
   });
   const pawPokeRef = useRef<{ count: number; lastMs: number }>({
+    count: 0,
+    lastMs: 0,
+  });
+  const tailPokeRef = useRef<{ count: number; lastMs: number }>({
     count: 0,
     lastMs: 0,
   });
@@ -1517,13 +1522,25 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           );
         }
       } else if (zone === "tail") {
-        emitPlayfulReaction(
-          "surprised",
-          "wiggle",
-          isDoubleTap
-            ? "呼呼甩尾巴！再捏尾巴本喵要炸毛啦喵！"
-            : "别捏我尾巴啦~ 尾巴可敏感了，猛甩一下喵！",
-        );
+        const now = Date.now();
+        const prev = tailPokeRef.current;
+        const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
+        if (!isPerchPose && (isDoubleTap || nextCount >= 2)) {
+          tailPokeRef.current = { count: 0, lastMs: 0 };
+          setTailThumpTriggerKey((k) => k + 1);
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            "哼，别老戳本喵尾巴啦…（啪、啪、啪）",
+          );
+        } else {
+          tailPokeRef.current = { count: nextCount, lastMs: now };
+          emitPlayfulReaction(
+            "surprised",
+            "none",
+            "别捏我尾巴啦~ 尾巴可敏感了，猛甩一下喵！",
+          );
+        }
       }
     },
     [
@@ -2066,7 +2083,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [deepSleepPose, setDeepSleepPose] = useState<DeepSleepPose>(() =>
     selectDeepSleepPose(),
   );
-  const [idlePosture, setIdlePosture] = useState<"sit" | "crouch" | "yawn">("sit");
+  const [idlePosture, setIdlePosture] = useState<"sit" | "crouch">("sit");
+  const [isYawning, setIsYawning] = useState(false);
+  const [isRestingEyes, setIsRestingEyes] = useState(false);
   const manualSleepActiveRef = useRef(false);
   const sleepSeqTimersRef = useRef<number[]>([]);
 
@@ -2521,9 +2540,12 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     previewOffsetX: 0,
   });
 
-  // 6b-3. Relaxed awake desktop idle: alternate sit <-> crouch every 60-90s with occasional gentle yawn
+  // 6b-3. Relaxed awake idle behaviors:
+  // - Desktop sitting/crouch: alternate sit <-> crouch every 60-90s with occasional modular yawn (~1.85s)
+  // - Perched (window/bottom edge): every 60-120s either close eyes to rest (3.5-5s) or gentle perched yawn (~1.85s)
+  // - Edge peek / upside-down hanging: after 2.5 minutes of zero interaction, calmly close eyes to doze
   useEffect(() => {
-    const canIdleVary =
+    const baseQuietAwake =
       sleepStage === "awake" &&
       sleepPhase === "none" &&
       !petState.dnd_mode &&
@@ -2532,52 +2554,98 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       !isSpeaking &&
       !isRecording &&
       !isDraggingPet &&
-      !isPerchedOnWindow &&
-      edgePeek === null &&
       !isFishTeaseMode &&
       !roamUi.isWalking;
 
-    if (!canIdleVary) {
+    if (!baseQuietAwake) {
       setIdlePosture("sit");
+      setIsYawning(false);
+      setIsRestingEyes(false);
       return;
     }
 
+    const isPerchedNow = isPerchedOnWindow || edgePeek?.side === "bottom";
+    const isEdgeHangPeek = edgePeek !== null && edgePeek.side !== "bottom";
+
     let cancelled = false;
     let mainTimer: number | null = null;
-    let yawnEndTimer: number | null = null;
+    let subTimer: number | null = null;
 
-    const scheduleNext = () => {
-      const delayMs = 60_000 + Math.round(Math.random() * 30_000);
+    if (isEdgeHangPeek) {
+      setIdlePosture("sit");
+      setIsYawning(false);
+      setIsRestingEyes(false);
+      // Upside-down / edge-peek: calmly close eyes to doze after 2.5 minutes of zero interaction
       mainTimer = window.setTimeout(() => {
-        if (cancelled) {
-          return;
+        if (!cancelled) {
+          setIsRestingEyes(true);
         }
-        setIdlePosture((prev) => {
-          if (prev === "crouch") {
-            return "sit";
+      }, 150_000);
+    } else if (isPerchedNow) {
+      setIdlePosture("sit");
+      setIsYawning(false);
+      setIsRestingEyes(false);
+      const schedulePerchBeat = () => {
+        const delayMs = 60_000 + Math.round(Math.random() * 60_000);
+        mainTimer = window.setTimeout(() => {
+          if (cancelled) {
+            return;
           }
-          if (Math.random() < 0.35) {
-            yawnEndTimer = window.setTimeout(() => {
+          if (Math.random() < 0.42) {
+            // Gentle perched yawn with modular open-mouth + closed eyes
+            setIsYawning(true);
+            subTimer = window.setTimeout(() => {
               if (!cancelled) {
-                setIdlePosture("sit");
+                setIsYawning(false);
               }
             }, 1850);
-            return "yawn";
+          } else {
+            // Cozy closed-eye sun-nap rest for 3.5-5s
+            setIsRestingEyes(true);
+            const restMs = 3500 + Math.round(Math.random() * 1500);
+            subTimer = window.setTimeout(() => {
+              if (!cancelled) {
+                setIsRestingEyes(false);
+              }
+            }, restMs);
           }
-          return "crouch";
-        });
-        scheduleNext();
-      }, delayMs);
-    };
+          schedulePerchBeat();
+        }, delayMs);
+      };
+      schedulePerchBeat();
+    } else {
+      setIsYawning(false);
+      setIsRestingEyes(false);
+      const scheduleDesktopBeat = () => {
+        const delayMs = 60_000 + Math.round(Math.random() * 30_000);
+        mainTimer = window.setTimeout(() => {
+          if (cancelled) {
+            return;
+          }
+          if (Math.random() < 0.35) {
+            // Modular yawn in current posture (works seamlessly on both sitting and crouched!)
+            setIsYawning(true);
+            subTimer = window.setTimeout(() => {
+              if (!cancelled) {
+                setIsYawning(false);
+              }
+            }, 1850);
+          } else {
+            setIdlePosture((prev) => (prev === "crouch" ? "sit" : "crouch"));
+          }
+          scheduleDesktopBeat();
+        }, delayMs);
+      };
+      scheduleDesktopBeat();
+    }
 
-    scheduleNext();
     return () => {
       cancelled = true;
       if (mainTimer !== null) {
         window.clearTimeout(mainTimer);
       }
-      if (yawnEndTimer !== null) {
-        window.clearTimeout(yawnEndTimer);
+      if (subTimer !== null) {
+        window.clearTimeout(subTimer);
       }
     };
   }, [
@@ -3176,6 +3244,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             sleepPhase={sleepPhase}
             deepSleepPose={deepSleepPose}
             idlePosture={idlePosture}
+            isYawning={isYawning}
+            isRestingEyes={isRestingEyes}
             facingDir={isFishTeaseMode ? fishChaseState.facing : roamUi.facing}
             walkPhaseRad={roamUi.walkPhaseRad}
             walkCadence={
@@ -3189,6 +3259,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             }
             isFishTeaseMode={isFishTeaseMode}
             feedTriggerKey={feedTriggerKey}
+            tailThumpTriggerKey={tailThumpTriggerKey}
             width={canvasWidth}
             height={canvasHeight}
             onPetHead={handlePetHead}

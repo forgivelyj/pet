@@ -40,6 +40,8 @@ import {
   getCowCatMicroPoseSprite,
   getCowCatPeekSprite,
   getCowCatPerchSprite,
+  getCowCatYawnMouthSprite,
+  getCowCatGrumpySprite,
   getCowCatSleepTransitionSprite,
   getCowCatSprite,
   getCowCatTailSprite,
@@ -119,8 +121,12 @@ export interface PetCanvasProps {
   sleepPhase?: "none" | "closing_eyes" | "undressing" | "settling" | "waking_up";
   /** Selected lying deep-sleep pose (`"curl"` or `"loaf"`). */
   deepSleepPose?: DeepSleepPose;
-  /** Relaxed awake desktop idle posture (`"sit"`, `"crouch"`, or occasional `"yawn"`). */
-  idlePosture?: "sit" | "crouch" | "yawn";
+  /** Relaxed awake desktop idle posture (`"sit"` or `"crouch"`). */
+  idlePosture?: "sit" | "crouch";
+  /** True while performing a gentle modular open-mouth yawn (works on sitting, crouch & perch). */
+  isYawning?: boolean;
+  /** True while calmly resting closed eyes (perch sun-nap or upside-down doze). */
+  isRestingEyes?: boolean;
   /** Horizontal facing direction (`1` = default right, `-1` = mirrored left). */
   facingDir?: -1 | 1;
   /** Continuous walk gait phase in radians (Phase 2 + Phase 3). */
@@ -131,6 +137,8 @@ export interface PetCanvasProps {
   isFishTeaseMode?: boolean;
   /** Monotonic counter incremented when user feeds the pet a fish treat. */
   feedTriggerKey?: number;
+  /** Monotonic counter incremented on repeated tail pokes to trigger the grumpy floor-thump animation. */
+  tailThumpTriggerKey?: number;
   /** Logical CSS width in pixels (defaults to 220). */
   width?: number;
   /** Logical CSS height in pixels (defaults to 200). */
@@ -1138,6 +1146,7 @@ function drawPetFrame(
     idleTiltRad: number;
     earFlutterSec: number;
     tailFlickSec: number;
+    tailThumpSec?: number;
     pawShakeSec: number;
     hindJumpSec: number;
     headPatSec: number;
@@ -1162,6 +1171,9 @@ function drawPetFrame(
     isBottomEdgePeek?: boolean;
     isSleepLoaf?: boolean;
     isSleepCrouch?: boolean;
+    isYawning?: boolean;
+    isRestingEyes?: boolean;
+    yawnMouthSprite?: HTMLImageElement | null;
     dreamTwitchSec?: number;
     dreamBubble?: { progress: number; icon: "fish" | "music" | "heart" } | null;
     rotateSprite180?: boolean;
@@ -1567,7 +1579,130 @@ function drawPetFrame(
       }
     } else if (sprite) {
       // Layer 1: Independent animated tail pivoted at the hip root behind the body
-      if (options.tailSprite) {
+      const thumpRemaining =
+        options.costumeMode === "sitting" ? (options.tailThumpSec ?? 0) : 0;
+      if (thumpRemaining > 0.01) {
+        // Real flexible feline floor-thump: 3 rhythmic beats over 2.1s (0.70s each)
+        const elapsed = clamp(2.1 - thumpRemaining, 0, 2.1);
+        const beatU = (elapsed % 0.7) / 0.7;
+        const cLift: readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]] = [
+          [196 / 288, 245 / 288],
+          [232 / 288, 232 / 288],
+          [220 / 288, 186 / 288],
+          [240 / 288, 162 / 288],
+        ];
+        const cMid: readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]] = [
+          [196 / 288, 245 / 288],
+          [238 / 288, 242 / 288],
+          [260 / 288, 224 / 288],
+          [270 / 288, 206 / 288],
+        ];
+        const cSlap: readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]] = [
+          [196 / 288, 245 / 288],
+          [232 / 288, 257 / 288],
+          [264 / 288, 258 / 288],
+          [290 / 288, 248 / 288],
+        ];
+        const cReb: readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]] = [
+          [196 / 288, 245 / 288],
+          [232 / 288, 253 / 288],
+          [262 / 288, 249 / 288],
+          [286 / 288, 236 / 288],
+        ];
+        const lerpCurve = (
+          a: typeof cLift,
+          b: typeof cLift,
+          t: number,
+        ): [[number, number], [number, number], [number, number], [number, number]] => [
+          [a[0][0] + (b[0][0] - a[0][0]) * t, a[0][1] + (b[0][1] - a[0][1]) * t],
+          [a[1][0] + (b[1][0] - a[1][0]) * t, a[1][1] + (b[1][1] - a[1][1]) * t],
+          [a[2][0] + (b[2][0] - a[2][0]) * t, a[2][1] + (b[2][1] - a[2][1]) * t],
+          [a[3][0] + (b[3][0] - a[3][0]) * t, a[3][1] + (b[3][1] - a[3][1]) * t],
+        ];
+
+        let curve: [[number, number], [number, number], [number, number], [number, number]];
+        let impact = 0;
+        if (beatU < 0.34) {
+          const u = beatU / 0.34;
+          const ue = u * u * (3 - 2 * u);
+          curve = lerpCurve(cMid, cLift, ue);
+        } else if (beatU < 0.42) {
+          const u = (beatU - 0.34) / 0.08;
+          curve = lerpCurve(cLift, cMid, u * u);
+        } else if (beatU < 0.5) {
+          const u = (beatU - 0.42) / 0.08;
+          curve = lerpCurve(cMid, cSlap, u);
+          impact = Math.max(0, (u - 0.45) / 0.55);
+        } else if (beatU < 0.66) {
+          const u = (beatU - 0.5) / 0.16;
+          curve = lerpCurve(cSlap, cReb, Math.sin(u * Math.PI) * 0.75);
+          impact = 1 - u;
+        } else {
+          const u = (beatU - 0.66) / 0.34;
+          curve = lerpCurve(cSlap, cMid, u * u);
+        }
+
+        const p0x = drawX + spriteSize * curve[0][0];
+        const p0y = drawY + spriteSize * curve[0][1];
+        const p1x = drawX + spriteSize * curve[1][0];
+        const p1y = drawY + spriteSize * curve[1][1];
+        const p2x = drawX + spriteSize * curve[2][0];
+        const p2y = drawY + spriteSize * curve[2][1];
+        const p3x = drawX + spriteSize * curve[3][0];
+        const p3y = drawY + spriteSize * curve[3][1];
+        const tailW = spriteSize * (14.4 / 288);
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        // Pass 1: Dark espresso storybook outline
+        ctx.strokeStyle = "#221a16";
+        ctx.lineWidth = tailW + spriteSize * (3.6 / 288);
+        ctx.beginPath();
+        ctx.moveTo(p0x, p0y);
+        ctx.bezierCurveTo(p1x, p1y, p2x, p2y, p3x, p3y);
+        ctx.stroke();
+
+        // Pass 2: Deep velvety warm-black fur body
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = "#342b27";
+        ctx.lineWidth = tailW;
+        ctx.stroke();
+
+        // Pass 3: Subtle warm-brown top impasto sheen
+        ctx.strokeStyle = "#443933";
+        ctx.lineWidth = tailW * 0.42;
+        ctx.beginPath();
+        ctx.moveTo(p0x - spriteSize * 0.003, p0y - spriteSize * 0.005);
+        ctx.bezierCurveTo(
+          p1x - spriteSize * 0.003,
+          p1y - spriteSize * 0.005,
+          p2x - spriteSize * 0.003,
+          p2y - spriteSize * 0.005,
+          p3x - spriteSize * 0.003,
+          p3y - spriteSize * 0.005,
+        );
+        ctx.stroke();
+
+        // Crisp ground-slap impact marks where the tail hits the floor
+        if (impact > 0.05) {
+          const ix = p3x - spriteSize * 0.014;
+          const iy = Math.min(p3y + spriteSize * 0.025, drawY + spriteSize * 0.925);
+          const spread = (1 - impact) * spriteSize * 0.028;
+          ctx.strokeStyle = `rgba(186, 146, 92, ${(impact * 0.9).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.4, spriteSize * 0.008);
+          ctx.beginPath();
+          ctx.moveTo(ix - spriteSize * 0.028 - spread, iy - spriteSize * 0.02 - spread * 0.5);
+          ctx.lineTo(ix - spriteSize * 0.055 - spread, iy - spriteSize * 0.045 - spread * 0.5);
+          ctx.moveTo(ix + spriteSize * 0.014 + spread, iy - spriteSize * 0.024 - spread * 0.5);
+          ctx.lineTo(ix + spriteSize * 0.042 + spread, iy - spriteSize * 0.048 - spread * 0.5);
+          ctx.moveTo(ix - spriteSize * 0.004, iy - spriteSize * 0.035 - spread * 0.6);
+          ctx.lineTo(ix - spriteSize * 0.004, iy - spriteSize * 0.066 - spread * 0.6);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (options.tailSprite) {
         const tailFlickNorm = clamp(options.tailFlickSec / 0.85, 0, 1);
         const tailFlickBoost =
           tailFlickNorm > 0
@@ -1685,27 +1820,30 @@ function drawPetFrame(
           ctx.restore();
         }
       } else if (
-        options.costumeMode === "sitting" &&
+        ((options.costumeMode === "sitting" && !options.isSleepCrouch) ||
+          options.costumeMode === "perch") &&
         (options.headPatSec > 0.01 ||
           options.chinPurrSec > 0.01 ||
-          options.curiousTiltSec > 0.01) &&
+          options.curiousTiltSec > 0.01 ||
+          Math.abs(options.idleTiltRad) > 0.002) &&
         isDrawable(sprite)
       ) {
-        // Isolated head-only motion in sitting pose (forehead pat nod / chin purr sway / chest poke curious tilt)
-        // Pass 1 extends generously above neckSplitY and chinDy stays >= 0 so the neck/collar NEVER splits!
-        const neckSplitY = drawY + spriteSize * 0.595;
-        const pivotX = drawX + spriteSize * 0.485;
+        const isPerchHead = options.costumeMode === "perch";
+        // Isolated head-only motion (forehead pat / chin purr / curious tilt / idle head-tilt)
+        // Uses a soft collar-hugging curved seam + generous torso overlap so the neck NEVER looks broken!
+        const neckSplitY = drawY + spriteSize * (isPerchHead ? 0.605 : 0.595);
+        const pivotX = drawX + spriteSize * (isPerchHead ? 0.34 : 0.485);
         const pivotY = neckSplitY + spriteSize * 0.02;
 
         const headNorm = clamp(options.headPatSec / 0.65, 0, 1);
         const headEnv = headNorm > 0 ? Math.sin((1 - headNorm) * Math.PI) : 0;
-        const headRot = headEnv * Math.sin((1 - headNorm) * Math.PI * 2.0) * 0.04;
-        const headDy = headEnv * 1.4;
+        const headRot = headEnv * Math.sin((1 - headNorm) * Math.PI * 2.0) * 0.038;
+        const headDy = headEnv * 1.1;
 
         const chinNorm = clamp(options.chinPurrSec / 0.85, 0, 1);
         const chinEnv = chinNorm > 0 ? Math.sin((1 - chinNorm) * Math.PI) : 0;
-        const chinRot = chinEnv * Math.sin((1 - chinNorm) * Math.PI * 2.2) * 0.045;
-        const chinDy = chinEnv * 0.6;
+        const chinRot = chinEnv * Math.sin((1 - chinNorm) * Math.PI * 2.2) * 0.042;
+        const chinDy = chinEnv * 0.5;
 
         // Curious sideways head-tilt ("歪头杀 ？") — gentle 4.3-deg tilt with collar-hugging curved seam
         const curiousElapsed = clamp(1 - options.curiousTiltSec / 0.95, 0, 1);
@@ -1717,36 +1855,77 @@ function drawPetFrame(
               : curiousElapsed < 0.72
                 ? 1
                 : clamp((1 - curiousElapsed) / 0.28, 0, 1);
-        const curiousRot = curiousEnv * 0.075;
+        const curiousRot = curiousEnv * 0.072;
+
+        // Gentle head-only idle tilt (clamped to ~3.1 deg so body stays planted and neck stays seamless)
+        const idleHeadRot = isCalmSleep
+          ? 0
+          : clamp(options.idleTiltRad * 0.65, -0.055, 0.055);
+        const totalHeadRot = clamp(
+          headRot + chinRot + curiousRot + idleHeadRot,
+          -0.075,
+          0.075,
+        );
 
         // Pass 1: Planted torso & collar extending generously above neckSplitY so no seam can ever open
         ctx.save();
-        ctx.beginPath();
-        ctx.rect(
-          drawX - 4,
-          neckSplitY - 16,
-          spriteSize + 8,
-          drawY + spriteSize - (neckSplitY - 16) + 8,
-        );
-        ctx.clip();
-        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        if (isPerchHead) {
+          // Keep full perched body (collar, front paws, right-side back/rump/tail) completely planted,
+          // while excluding the upper head region so rotated ears/cheeks never ghost behind Pass 2
+          const headLeft = drawX + spriteSize * 0.02;
+          const headRight = drawX + spriteSize * 0.565;
+          ctx.beginPath();
+          ctx.rect(drawX - 4, drawY - 8, spriteSize + 8, spriteSize + 16);
+          ctx.rect(
+            headLeft,
+            drawY - 8,
+            headRight - headLeft,
+            neckSplitY - 14 - (drawY - 8),
+          );
+          ctx.clip("evenodd");
+          ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        } else {
+          ctx.beginPath();
+          ctx.rect(
+            drawX - 4,
+            neckSplitY - 16,
+            spriteSize + 8,
+            drawY + spriteSize - (neckSplitY - 16) + 8,
+          );
+          ctx.clip();
+          ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        }
         ctx.restore();
 
-        // Pass 2: Head gently nodding / purring / tilting along a soft curved arc hugging the upper collar
+        // Pass 2: Head gently nodding / shaking / tilting along a soft curved arc hugging the upper collar
         ctx.save();
         ctx.translate(pivotX, pivotY + headDy + chinDy);
-        ctx.rotate(headRot + chinRot + curiousRot);
+        ctx.rotate(totalHeadRot);
         ctx.translate(-pivotX, -pivotY);
         ctx.beginPath();
-        ctx.moveTo(drawX - 4, drawY - 8);
-        ctx.lineTo(drawX + spriteSize + 4, drawY - 8);
-        ctx.lineTo(drawX + spriteSize + 4, neckSplitY - spriteSize * 0.025);
-        ctx.quadraticCurveTo(
-          pivotX,
-          neckSplitY + spriteSize * 0.048,
-          drawX - 4,
-          neckSplitY - spriteSize * 0.025,
-        );
+        if (isPerchHead) {
+          const headLeft = drawX + spriteSize * 0.02;
+          const headRight = drawX + spriteSize * 0.565;
+          ctx.moveTo(headLeft, drawY - 8);
+          ctx.lineTo(headRight, drawY - 8);
+          ctx.lineTo(headRight, neckSplitY - spriteSize * 0.025);
+          ctx.quadraticCurveTo(
+            pivotX,
+            neckSplitY + spriteSize * 0.045,
+            headLeft,
+            neckSplitY - spriteSize * 0.025,
+          );
+        } else {
+          ctx.moveTo(drawX - 4, drawY - 8);
+          ctx.lineTo(drawX + spriteSize + 4, drawY - 8);
+          ctx.lineTo(drawX + spriteSize + 4, neckSplitY - spriteSize * 0.025);
+          ctx.quadraticCurveTo(
+            pivotX,
+            neckSplitY + spriteSize * 0.048,
+            drawX - 4,
+            neckSplitY - spriteSize * 0.025,
+          );
+        }
         ctx.closePath();
         ctx.clip();
         ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
@@ -1851,21 +2030,30 @@ function drawPetFrame(
       }
     }
 
-    // Layer 5b: Natural blink while perched on a window or screen bottom edge
+    // Layer 5b: Natural blink, tap-blink, rest-eyes, and yawn-eyes while perched or peeking at top/bottom edge
     if (
-      options.costumeMode === "perch" &&
-      options.isBlinking &&
+      (options.costumeMode === "perch" || options.costumeMode === "edge_peek") &&
+      (options.isBlinking ||
+        options.winkSec > 0 ||
+        Boolean(options.isRestingEyes) ||
+        Boolean(options.isYawning)) &&
       !options.isClosingEyes &&
       !options.isDragging
     ) {
-      const perchEyes = [
-        { nx: 0.240, ny: 0.433, rx: 0.048, ry: 0.042 },
-        { nx: 0.434, ny: 0.434, rx: 0.048, ry: 0.042 },
-      ] as const;
+      const blinkEyes =
+        options.costumeMode === "perch"
+          ? ([
+              { nx: 0.240, ny: 0.433, rx: 0.048, ry: 0.042 },
+              { nx: 0.434, ny: 0.434, rx: 0.048, ry: 0.042 },
+            ] as const)
+          : ([
+              { nx: 0.389, ny: 0.361, rx: 0.056, ry: 0.048 },
+              { nx: 0.606, ny: 0.365, rx: 0.056, ry: 0.048 },
+            ] as const);
       ctx.save();
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      for (const eye of perchEyes) {
+      for (const eye of blinkEyes) {
         const ex = drawX + spriteSize * eye.nx;
         const ey = drawY + spriteSize * eye.ny;
         const rx = spriteSize * eye.rx;
@@ -1887,6 +2075,32 @@ function drawPetFrame(
         ctx.quadraticCurveTo(ex, ey + ry * 0.42, ex + rx * 0.78, ey + ry * 0.08);
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // Layer 5c: Modular hand-painted open-mouth yawn overlay (fits sitting, crouch & perched poses seamlessly)
+    if (
+      options.isYawning &&
+      options.yawnMouthSprite &&
+      options.yawnMouthSprite.complete &&
+      options.yawnMouthSprite.naturalWidth > 0 &&
+      !options.isDragging &&
+      (options.costumeMode === "sitting" || options.costumeMode === "perch")
+    ) {
+      const anchor =
+        options.costumeMode === "perch"
+          ? { nx: 0.335, ny: 0.479, scale: 0.81 }
+          : options.isSleepCrouch
+            ? { nx: 0.484, ny: 0.521, scale: 0.96 }
+            : { nx: 0.477, ny: 0.429, scale: 1.0 };
+      const patchW = spriteSize * (64 / 288) * anchor.scale;
+      const patchH = spriteSize * (52 / 288) * anchor.scale;
+      const mx = drawX + spriteSize * anchor.nx - patchW * 0.5;
+      const my = drawY + spriteSize * anchor.ny - spriteSize * (5.5 / 288) * anchor.scale;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.drawImage(options.yawnMouthSprite, mx, my, patchW, patchH);
       ctx.restore();
     }
 
@@ -2802,11 +3016,14 @@ export function PetCanvas({
   sleepPhase = "none",
   deepSleepPose = "curl",
   idlePosture = "sit",
+  isYawning = false,
+  isRestingEyes = false,
   facingDir = 1,
   walkPhaseRad = 0,
   walkCadence = 6.0,
   isFishTeaseMode = false,
   feedTriggerKey = 0,
+  tailThumpTriggerKey = 0,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
   className,
@@ -2823,6 +3040,7 @@ export function PetCanvas({
   );
   const lastActionKeyRef = useRef<number | null>(null);
   const lastFeedKeyRef = useRef<number>(feedTriggerKey);
+  const lastTailThumpKeyRef = useRef<number>(tailThumpTriggerKey);
 
   // Mutable refs read inside 60fps rAF loop without restarting the loop
   const renderOptsRef = useRef({
@@ -2840,6 +3058,8 @@ export function PetCanvas({
     sleepPhase,
     deepSleepPose,
     idlePosture,
+    isYawning,
+    isRestingEyes,
     facingDir,
     walkPhaseRad,
     walkCadence,
@@ -2860,6 +3080,8 @@ export function PetCanvas({
     sleepPhase,
     deepSleepPose,
     idlePosture,
+    isYawning,
+    isRestingEyes,
     facingDir,
     walkPhaseRad,
     walkCadence,
@@ -2943,6 +3165,14 @@ export function PetCanvas({
 
   const earFlutterRef = useRef<number>(0);
   const tailFlickRef = useRef<number>(0);
+  const tailThumpRef = useRef<number>(0);
+  useEffect(() => {
+    if (tailThumpTriggerKey !== lastTailThumpKeyRef.current) {
+      lastTailThumpKeyRef.current = tailThumpTriggerKey;
+      tailThumpRef.current = 2.1;
+      tailFlickRef.current = 0;
+    }
+  }, [tailThumpTriggerKey]);
   const pawShakeRef = useRef<number>(0);
   const hindJumpRef = useRef<number>(0);
   const headPatRef = useRef<number>(0);
@@ -3321,8 +3551,9 @@ export function PetCanvas({
         !isBottomEdgePeek &&
         !opts.isPerched &&
         activeNativeOutfit === "classic" &&
-        ((opts.sleepPhase === "closing_eyes" && lidP >= 0.34 && lidP < 0.72) ||
-          (isAwakeDesktopIdle && opts.idlePosture === "yawn"))
+        opts.sleepPhase === "closing_eyes" &&
+        lidP >= 0.34 &&
+        lidP < 0.72
           ? getCowCatSleepTransitionSprite("yawn")
           : null;
       const sleepTransitionSprite =
@@ -3356,11 +3587,13 @@ export function PetCanvas({
         !deepSleepSprite &&
         !perchSprite &&
         activeNativeOutfit === "classic"
-          ? earFlutterRef.current > 0.08
-            ? getCowCatMicroPoseSprite("ears_back")
-            : pawShakeRef.current > 0.08
-              ? getCowCatMicroPoseSprite("paws_tuck")
-              : null
+          ? tailThumpRef.current > 0.02
+            ? getCowCatGrumpySprite()
+            : earFlutterRef.current > 0.08
+              ? getCowCatMicroPoseSprite("ears_back")
+              : pawShakeRef.current > 0.08
+                ? getCowCatMicroPoseSprite("paws_tuck")
+                : null
           : null;
       const usingPeekSprite = peekSprite !== null;
       const usingDragSprite = dragSprite !== null;
@@ -3375,7 +3608,9 @@ export function PetCanvas({
           ? "sleepy"
           : "idle"
         : effectiveEmotion;
-      const forceClosedBlink = inSleepChoreography ? lidP >= 0.72 : isBlinking;
+      const forceClosedBlink = inSleepChoreography
+        ? lidP >= 0.72
+        : isBlinking || opts.isRestingEyes || opts.isYawning;
       const nextSprite =
         dragSprite ??
         peekSprite ??
@@ -3630,6 +3865,7 @@ export function PetCanvas({
         idleTiltRad: idleTiltRad + drowsyNodRad,
         earFlutterSec: earFlutterRef.current,
         tailFlickSec: tailFlickRef.current,
+        tailThumpSec: tailThumpRef.current,
         pawShakeSec: pawShakeRef.current,
         hindJumpSec: hindJumpRef.current,
         headPatSec: headPatRef.current,
@@ -3654,6 +3890,9 @@ export function PetCanvas({
         isBottomEdgePeek,
         isSleepLoaf: usingDeepSleepSprite && opts.deepSleepPose === "loaf",
         isSleepCrouch: sleepCrouchSprite !== null,
+        isYawning: opts.isYawning && !usingDeepSleepSprite && !usingDragSprite && !usingWalkVisual,
+        isRestingEyes: opts.isRestingEyes && !usingDeepSleepSprite && !usingDragSprite && !usingWalkVisual,
+        yawnMouthSprite: opts.isYawning ? getCowCatYawnMouthSprite() : null,
         dreamTwitchSec,
         dreamBubble: dreamBubble
           ? {
