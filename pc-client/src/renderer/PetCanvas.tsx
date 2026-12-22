@@ -3299,6 +3299,7 @@ export function PetCanvas({
         ripplesRef.current.length > 0 ||
         earFlutterRef.current > 0 ||
         tailFlickRef.current > 0 ||
+        tailThumpRef.current > 0 ||
         pawShakeRef.current > 0 ||
         hindJumpRef.current > 0 ||
         headPatRef.current > 0 ||
@@ -3745,6 +3746,18 @@ export function PetCanvas({
       }
       if (tailFlickRef.current > 0) {
         tailFlickRef.current = Math.max(0, tailFlickRef.current - dtSec);
+      }
+      if (tailThumpRef.current > 0) {
+        if (
+          opts.isWalking ||
+          opts.isDragging ||
+          opts.isPerched ||
+          opts.edgePeek !== null
+        ) {
+          tailThumpRef.current = 0;
+        } else {
+          tailThumpRef.current = Math.max(0, tailThumpRef.current - dtSec);
+        }
       }
       if (pawShakeRef.current > 0) {
         pawShakeRef.current = Math.max(0, pawShakeRef.current - dtSec);
