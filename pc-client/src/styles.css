@@ -134,6 +134,35 @@ body.fish-tease-cursor .pet-canvas {
   z-index: 25;
 }
 
+.pet-stage.is-edge-peek-bottom .pet-interactive-cluster {
+  padding-bottom: 42px;
+}
+
+.pet-stage.is-edge-peek-bottom .quick-dock {
+  position: absolute;
+  bottom: calc(100% - 40px);
+  left: 50%;
+  transform: translate(-50%, 4px);
+  flex-direction: column-reverse;
+  padding-top: 0;
+  padding-bottom: 10px;
+  margin-top: 0;
+  z-index: 26;
+}
+
+.pet-stage.is-edge-peek-bottom.is-edge-peek-bottom-head .quick-dock {
+  bottom: calc(100% - 96px);
+}
+
+.pet-stage.is-edge-peek-bottom .quick-dock.is-visible,
+.pet-stage.is-edge-peek-bottom .quick-dock:focus-within {
+  transform: translate(-50%, 0);
+}
+
+.pet-stage.is-edge-peek-bottom .speech-bubble {
+  margin-bottom: 18px;
+}
+
 .pet-canvas-wrapper {
   position: relative;
   display: flex;
@@ -751,6 +780,7 @@ body.fish-tease-cursor .pet-canvas {
    -------------------------------------------------------------------------- */
 
 .pet-interactive-cluster {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;

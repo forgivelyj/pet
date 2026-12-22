@@ -31,6 +31,7 @@ import walkLegFrontFarUrl from "../assets/pet/walk_leg_front_far.webp";
 import walkLegHindNearUrl from "../assets/pet/walk_leg_hind_near.webp";
 import walkLegHindFarUrl from "../assets/pet/walk_leg_hind_far.webp";
 import perchUrl from "../assets/pet/perch.webp";
+import perchBlinkUrl from "../assets/pet/perch_blink.webp";
 import sleepCurlUrl from "../assets/pet/sleep_curl.webp";
 import sleepLoafUrl from "../assets/pet/sleep_loaf.webp";
 import sleepYawnUrl from "../assets/pet/sleep_yawn.webp";
@@ -46,8 +47,11 @@ import dragScruffUrl from "../assets/pet/drag_scruff.webp";
 import dragFlailUrl from "../assets/pet/drag_flail.webp";
 import dragPoutUrl from "../assets/pet/drag_pout.webp";
 import peekNormalUrl from "../assets/pet/peek_normal.webp";
+import peekNormalBlinkUrl from "../assets/pet/peek_normal_blink.webp";
 import peekTimidUrl from "../assets/pet/peek_timid.webp";
+import peekTimidBlinkUrl from "../assets/pet/peek_timid_blink.webp";
 import peekTopUrl from "../assets/pet/peek_top.webp";
+import peekTopBlinkUrl from "../assets/pet/peek_top_blink.webp";
 import { COW_CAT_TAIL_LADY_URL, NATIVE_OUTFIT_URLS } from "./outfitSprites";
 
 export type PetSpriteKey = Emotion | "blink";
@@ -292,9 +296,16 @@ export function getCowCatWalkRigSprites(
 /** Returns the loaded window/taskbar-perching lounging sprite (outfit-aware, lazy). */
 export function getCowCatPerchSprite(
   outfit: NativeOutfitId = "classic",
+  isBlinking = false,
 ): HTMLImageElement | null {
   const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
   evictInactiveOutfits(effectiveOutfit);
+  if ((effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS) && isBlinking) {
+    const blinkImg = ensureLazyImg(perchBlinkUrl, effectiveOutfit);
+    if (isSpriteReady(blinkImg)) {
+      return blinkImg;
+    }
+  }
   const url =
     effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
       ? COW_CAT_PERCH_URL
@@ -372,9 +383,18 @@ export function getCowCatDragSprite(
 export function getCowCatPeekSprite(
   pose: PeekPose,
   outfit: NativeOutfitId = "classic",
+  isBlinking = false,
 ): HTMLImageElement | null {
   const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
   evictInactiveOutfits(effectiveOutfit);
+  if ((effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS) && isBlinking) {
+    const blinkUrl =
+      pose === "timid" ? peekTimidBlinkUrl : peekNormalBlinkUrl;
+    const blinkImg = ensureLazyImg(blinkUrl, effectiveOutfit);
+    if (isSpriteReady(blinkImg)) {
+      return blinkImg;
+    }
+  }
   const url =
     effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
       ? COW_CAT_PEEK_URLS[pose]
@@ -384,7 +404,15 @@ export function getCowCatPeekSprite(
 }
 
 /** Returns the loaded top-edge upside-down peeking sprite (also rotated 180 deg for deep bottom peek). */
-export function getCowCatTopPeekSprite(): HTMLImageElement | null {
+export function getCowCatTopPeekSprite(
+  isBlinking = false,
+): HTMLImageElement | null {
+  if (isBlinking) {
+    const blinkImg = ensureLazyImg(peekTopBlinkUrl, "shared");
+    if (isSpriteReady(blinkImg)) {
+      return blinkImg;
+    }
+  }
   const img = ensureLazyImg(peekTopUrl, "shared");
   return isSpriteReady(img) ? img : null;
 }

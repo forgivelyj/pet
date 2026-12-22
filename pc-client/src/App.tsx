@@ -998,6 +998,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const lastWalkedAtMsRef = useRef<number>(0);
   const [feedTriggerKey, setFeedTriggerKey] = useState(0);
   const [tailThumpTriggerKey, setTailThumpTriggerKey] = useState(0);
+  const [grumpyPoutTriggerKey, setGrumpyPoutTriggerKey] = useState(0);
 
   const clearEdgePeekTimers = useCallback(() => {
     for (const id of edgePeekTimersRef.current) {
@@ -1289,6 +1290,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     count: 0,
     lastMs: 0,
   });
+  const facePokeRef = useRef<{ count: number; lastMs: number }>({
+    count: 0,
+    lastMs: 0,
+  });
   const isPerchedOnWindowRef = useRef(false);
   const sleepStageRef = useRef<SleepStage>("awake");
   const handleToggleSleepRef = useRef<() => void>(() => {});
@@ -1367,49 +1372,91 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }
 
       if (zone === "eye_left" || zone === "eye_right") {
-        emitPlayfulReaction(
-          "idle",
-          "none",
-          isDoubleTap
-            ? "别老戳眼皮呀，会晕的喵~"
-            : "被你发现本喵的小放电技能啦喵~",
-        );
-      } else if (zone === "nose") {
-        noseSquintActiveRef.current = true;
-        if (noseSquintTimerRef.current !== null) {
-          window.clearTimeout(noseSquintTimerRef.current);
+        const now = Date.now();
+        const prev = facePokeRef.current;
+        const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
+        if (!isPerchPose && nextCount >= 3) {
+          facePokeRef.current = { count: 0, lastMs: 0 };
+          setGrumpyPoutTriggerKey((k) => k + 1);
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            "哼，老戳本喵眼睛，有点不开心啦…（撇嘴）",
+          );
+        } else {
+          facePokeRef.current = { count: nextCount, lastMs: now };
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            isDoubleTap
+              ? "别老戳眼皮呀，会晕的喵~"
+              : "被你发现本喵的小放电技能啦喵~",
+          );
         }
-        noseSquintTimerRef.current = window.setTimeout(() => {
-          noseSquintActiveRef.current = false;
-          noseSquintTimerRef.current = null;
-          if (
-            !manualSleepActiveRef.current &&
-            !petStateRef.current.dnd_mode &&
-            intentStateRef.current.emotion === "sleepy"
-          ) {
-            const nextState: IntentTurnState = {
-              ...intentStateRef.current,
-              emotion: "idle",
-            };
-            intentStateRef.current = nextState;
-            setIntentState(nextState);
+      } else if (zone === "nose") {
+        const now = Date.now();
+        const prev = facePokeRef.current;
+        const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
+        if (!isPerchPose && nextCount >= 3) {
+          facePokeRef.current = { count: 0, lastMs: 0 };
+          setGrumpyPoutTriggerKey((k) => k + 1);
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            "哼，老戳本喵鼻尖，本喵要撇嘴生闷气啦…",
+          );
+        } else {
+          facePokeRef.current = { count: nextCount, lastMs: now };
+          noseSquintActiveRef.current = true;
+          if (noseSquintTimerRef.current !== null) {
+            window.clearTimeout(noseSquintTimerRef.current);
           }
-        }, 1600);
-        emitPlayfulReaction(
-          "sleepy",
-          "none",
-          isDoubleTap
-            ? "阿嚏~ 鼻尖好痒喵！"
-            : "轻点戳鼻尖嘛喵！",
-        );
+          noseSquintTimerRef.current = window.setTimeout(() => {
+            noseSquintActiveRef.current = false;
+            noseSquintTimerRef.current = null;
+            if (
+              !manualSleepActiveRef.current &&
+              !petStateRef.current.dnd_mode &&
+              intentStateRef.current.emotion === "sleepy"
+            ) {
+              const nextState: IntentTurnState = {
+                ...intentStateRef.current,
+                emotion: "idle",
+              };
+              intentStateRef.current = nextState;
+              setIntentState(nextState);
+            }
+          }, 1600);
+          emitPlayfulReaction(
+            "sleepy",
+            "none",
+            isDoubleTap
+              ? "阿嚏~ 鼻尖好痒喵！"
+              : "轻点戳鼻尖嘛喵！",
+          );
+        }
       } else if (zone === "mouth") {
-        emitPlayfulReaction(
-          "idle",
-          "none",
-          isDoubleTap
-            ? "别总拨弄本喵的胡子啦，好痒喵~"
-            : "碰到胡须好痒痒呀喵~",
-        );
+        const now = Date.now();
+        const prev = facePokeRef.current;
+        const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
+        if (!isPerchPose && nextCount >= 3) {
+          facePokeRef.current = { count: 0, lastMs: 0 };
+          setGrumpyPoutTriggerKey((k) => k + 1);
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            "哼，老拨弄本喵嘴边胡须，有点郁闷啦…（撇嘴）",
+          );
+        } else {
+          facePokeRef.current = { count: nextCount, lastMs: now };
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            isDoubleTap
+              ? "别总拨弄本喵的胡子啦，好痒喵~"
+              : "碰到胡须好痒痒呀喵~",
+          );
+        }
       } else if (zone === "chin") {
         emitPlayfulReaction(
           "happy",
@@ -1525,7 +1572,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const now = Date.now();
         const prev = tailPokeRef.current;
         const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
-        if (!isPerchPose && (isDoubleTap || nextCount >= 2)) {
+        if (!isPerchPose && nextCount >= 3) {
           tailPokeRef.current = { count: 0, lastMs: 0 };
           setTailThumpTriggerKey((k) => k + 1);
           emitPlayfulReaction(
@@ -1538,7 +1585,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           emitPlayfulReaction(
             "surprised",
             "none",
-            "别捏我尾巴啦~ 尾巴可敏感了，猛甩一下喵！",
+            nextCount === 2
+              ? "再戳尾巴本喵真的要不开心拍尾巴咯喵…"
+              : "别捏我尾巴啦~ 尾巴可敏感了，猛甩一下喵！",
           );
         }
       }
@@ -1571,6 +1620,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     const isUpsetOrHiding =
       bellyPokeRef.current.count > 0 ||
       pawPokeRef.current.count > 0 ||
+      tailPokeRef.current.count > 0 ||
+      facePokeRef.current.count > 0 ||
       intentStateRef.current.emotion === "surprised" ||
       intentStateRef.current.emotion === "dizzy" ||
       (edgePeekRef.current !== null && edgePeekRef.current.side !== "bottom");
@@ -1578,6 +1629,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     if (isUpsetOrHiding) {
       bellyPokeRef.current = { count: 0, lastMs: 0 };
       pawPokeRef.current = { count: 0, lastMs: 0 };
+      tailPokeRef.current = { count: 0, lastMs: 0 };
+      facePokeRef.current = { count: 0, lastMs: 0 };
       fishFeedStreakRef.current = { count: 1, lastMs: now };
       setFeedTriggerKey((k) => k + 1);
       if (edgePeekRef.current !== null && edgePeekRef.current.side !== "bottom") {
@@ -3179,7 +3232,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               ? " is-edge-peek-right"
               : edgePeek?.side === "top"
                 ? " is-edge-peek-top"
-                : ""
+                : edgePeek?.side === "bottom"
+                  ? " is-edge-peek-bottom"
+                  : edgePeek?.side === "bottom_peek"
+                    ? " is-edge-peek-bottom is-edge-peek-bottom-head"
+                    : ""
         }`}
         data-testid="pet-stage"
         style={
@@ -3260,6 +3317,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             isFishTeaseMode={isFishTeaseMode}
             feedTriggerKey={feedTriggerKey}
             tailThumpTriggerKey={tailThumpTriggerKey}
+            grumpyPoutTriggerKey={grumpyPoutTriggerKey}
             width={canvasWidth}
             height={canvasHeight}
             onPetHead={handlePetHead}

@@ -437,9 +437,9 @@ const EMOTION_PRESETS: Record<Emotion, EmotionPreset> = {
     breathSpeedRad: 3.2,
     breathAmpY: 0.02,
     breathAmpScale: 0.018,
-    restingOffsetY: -0.03,
-    restingScaleX: 0.96,
-    restingScaleY: 1.05,
+    restingOffsetY: -0.012,
+    restingScaleX: 1.0,
+    restingScaleY: 1.0,
     allowAutoBlink: true,
     allowIdleGaze: false,
     eyeRgb: [224, 106, 98], // warm crimson-coral matching cat red velvet collar (surprised !!!)
@@ -886,13 +886,6 @@ export function computeRenderFrame(state: PetAnimationState): PetRenderFrame {
       : 0;
   const actionTx = evaluateActionTransform(state.activeAction, actionProgress);
 
-  // Surprised pop-in impulse on entering surprised
-  let surprisedPopScale = 0;
-  if (state.emotion === "surprised" && state.surprisedBurstElapsed < 0.35) {
-    const u = state.surprisedBurstElapsed / 0.35;
-    surprisedPopScale = Math.sin(u * Math.PI) * 0.08 * (1 - u * 0.5);
-  }
-
   // Gentle dizzy continuous sway + shy bashful sway
   const dizzySwayX =
     state.curDizzyAlpha > 0.01
@@ -920,16 +913,8 @@ export function computeRenderFrame(state: PetAnimationState): PetRenderFrame {
     offsetX: actionTx.offsetX + dizzySwayX,
     offsetY: state.curRestOffsetY + breathOffsetY + actionTx.offsetY,
     rotationRad: actionTx.rotationRad + dizzyTilt + shyTilt,
-    scaleX:
-      state.curRestScaleX *
-      breathScaleX *
-      actionTx.scaleX *
-      (1 + surprisedPopScale * 0.4),
-    scaleY:
-      state.curRestScaleY *
-      breathScaleY *
-      actionTx.scaleY *
-      (1 + surprisedPopScale),
+    scaleX: state.curRestScaleX * breathScaleX * actionTx.scaleX,
+    scaleY: state.curRestScaleY * breathScaleY * actionTx.scaleY,
     headPitchRad: actionTx.headPitchRad,
     headYawRad: actionTx.headYawRad,
     breathWave,

@@ -139,6 +139,8 @@ export interface PetCanvasProps {
   feedTriggerKey?: number;
   /** Monotonic counter incremented on repeated tail pokes to trigger the grumpy floor-thump animation. */
   tailThumpTriggerKey?: number;
+  /** Monotonic counter incremented on repeated face (eye/nose/mouth) pokes for a brief grumpy pout (no tail thump). */
+  grumpyPoutTriggerKey?: number;
   /** Logical CSS width in pixels (defaults to 220). */
   width?: number;
   /** Logical CSS height in pixels (defaults to 200). */
@@ -877,29 +879,33 @@ function drawEmotionEffects(
     ctx.restore();
   }
 
-  // 3. Sleepy floating Zzz glyphs rising gently from top-right (only when eyes are closed)
+  // 3. Calm intermittent floating Zzz glyphs (~3.2s gentle drift, then ~6.3s quiet pause)
   if (!opts?.suppressZzz && effects.zzzAlpha > 0.02) {
-    ctx.save();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const labels = ["z", "z", "Z"];
-    for (let i = 0; i < 3; i += 1) {
-      const cycle = (effects.zzzPhase * 0.35 + i / 3) % 1;
-      const alpha =
-        effects.zzzAlpha *
-        Math.sin(cycle * Math.PI) *
-        0.92;
-      const fontSize = Math.round(g.unit * (0.048 + cycle * 0.032));
-      const zx = g.bodyW * 0.32 + cycle * g.unit * 0.12 + Math.sin(cycle * Math.PI * 2) * 3;
-      const zy = -g.bodyH * 0.44 - cycle * g.unit * 0.22;
-      ctx.font = `700 ${fontSize}px "Georgia", Inter, serif`;
-      ctx.lineWidth = 2.0;
-      ctx.strokeStyle = `rgba(32, 22, 16, ${(alpha * 0.65).toFixed(3)})`;
-      ctx.strokeText(labels[i], zx, zy);
-      ctx.fillStyle = rgbToCss(palette.eyeRgb, alpha);
-      ctx.fillText(labels[i], zx, zy);
+    const burstPhase = (effects.zzzPhase * 0.105) % 1;
+    if (burstPhase < 0.36) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const labels = ["z", "Z"];
+      for (let i = 0; i < 2; i += 1) {
+        const local = (burstPhase - i * 0.08) / 0.28;
+        if (local <= 0 || local >= 1) continue;
+        const alpha =
+          effects.zzzAlpha *
+          Math.sin(local * Math.PI) *
+          0.86;
+        const fontSize = Math.round(g.unit * (0.046 + local * 0.028));
+        const zx = g.bodyW * 0.32 + local * g.unit * 0.11 + Math.sin(local * Math.PI * 2) * 2.5;
+        const zy = -g.bodyH * 0.44 - local * g.unit * 0.21;
+        ctx.font = `700 ${fontSize}px "Georgia", Inter, serif`;
+        ctx.lineWidth = 2.0;
+        ctx.strokeStyle = `rgba(32, 22, 16, ${(alpha * 0.62).toFixed(3)})`;
+        ctx.strokeText(labels[i], zx, zy);
+        ctx.fillStyle = rgbToCss(palette.eyeRgb, alpha);
+        ctx.fillText(labels[i], zx, zy);
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   // 4. Dizzy orbiting 4-point sparkles above head
@@ -1446,7 +1452,7 @@ function drawPetFrame(
           ? 0.85
           : 0.83
         : options.costumeMode === "perch"
-          ? 1.03
+          ? 0.93
           : options.costumeMode === "deep_sleep"
             ? options.isSleepLoaf
               ? 1.12
@@ -2030,54 +2036,6 @@ function drawPetFrame(
       }
     }
 
-    // Layer 5b: Natural blink, tap-blink, rest-eyes, and yawn-eyes while perched or peeking at top/bottom edge
-    if (
-      (options.costumeMode === "perch" || options.costumeMode === "edge_peek") &&
-      (options.isBlinking ||
-        options.winkSec > 0 ||
-        Boolean(options.isRestingEyes) ||
-        Boolean(options.isYawning)) &&
-      !options.isClosingEyes &&
-      !options.isDragging
-    ) {
-      const blinkEyes =
-        options.costumeMode === "perch"
-          ? ([
-              { nx: 0.240, ny: 0.433, rx: 0.048, ry: 0.042 },
-              { nx: 0.434, ny: 0.434, rx: 0.048, ry: 0.042 },
-            ] as const)
-          : ([
-              { nx: 0.389, ny: 0.361, rx: 0.056, ry: 0.048 },
-              { nx: 0.606, ny: 0.365, rx: 0.056, ry: 0.048 },
-            ] as const);
-      ctx.save();
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      for (const eye of blinkEyes) {
-        const ex = drawX + spriteSize * eye.nx;
-        const ey = drawY + spriteSize * eye.ny;
-        const rx = spriteSize * eye.rx;
-        const ry = spriteSize * eye.ry;
-        const lidGrad = ctx.createRadialGradient(ex, ey - ry * 0.25, rx * 0.12, ex, ey, rx * 1.15);
-        lidGrad.addColorStop(0, "rgba(62, 53, 46, 0.96)");
-        lidGrad.addColorStop(0.72, "rgba(70, 61, 53, 0.92)");
-        lidGrad.addColorStop(1, "rgba(70, 61, 53, 0)");
-        ctx.fillStyle = lidGrad;
-        ctx.beginPath();
-        ctx.ellipse(ex, ey, rx * 1.12, ry * 1.05, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = "#1f1916";
-        ctx.lineWidth = Math.max(1.5, spriteSize * 0.013);
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(ex - rx * 0.78, ey + ry * 0.08);
-        ctx.quadraticCurveTo(ex, ey + ry * 0.42, ex + rx * 0.78, ey + ry * 0.08);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
     // Layer 5c: Modular hand-painted open-mouth yawn overlay (fits sitting, crouch & perched poses seamlessly)
     if (
       options.isYawning &&
@@ -2456,12 +2414,17 @@ function drawPetFrame(
       ctx.restore();
     }
 
-    // 2s-d. Floating emotion micro-effects (Zzz only when eyes are closed; never in wide-eyed hanging/perch/peek)
+    // 2s-d. Floating emotion micro-effects (Zzz only when eyes are closed and no dream bubble is showing)
+    const hasDreamBubble = Boolean(
+      isDeepSleepMode && options.dreamBubble && !options.isDragging,
+    );
     const eyesClosedForSleep =
       isDeepSleepMode ||
       (options.costumeMode === "sitting" &&
         (options.drowsyEyelidProgress >= 0.72 || Boolean(options.isBlinking)));
-    drawEmotionEffects(ctx, frame, g, { suppressZzz: !eyesClosedForSleep });
+    drawEmotionEffects(ctx, frame, g, {
+      suppressZzz: !eyesClosedForSleep || hasDreamBubble,
+    });
 
     // 2s-d2. Cute silent dream bubble ("做梦泡泡") during deep sleep
     if (isDeepSleepMode && options.dreamBubble && !options.isDragging) {
@@ -3024,6 +2987,7 @@ export function PetCanvas({
   isFishTeaseMode = false,
   feedTriggerKey = 0,
   tailThumpTriggerKey = 0,
+  grumpyPoutTriggerKey = 0,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
   className,
@@ -3041,6 +3005,7 @@ export function PetCanvas({
   const lastActionKeyRef = useRef<number | null>(null);
   const lastFeedKeyRef = useRef<number>(feedTriggerKey);
   const lastTailThumpKeyRef = useRef<number>(tailThumpTriggerKey);
+  const lastGrumpyPoutKeyRef = useRef<number>(grumpyPoutTriggerKey);
 
   // Mutable refs read inside 60fps rAF loop without restarting the loop
   const renderOptsRef = useRef({
@@ -3173,6 +3138,13 @@ export function PetCanvas({
       tailFlickRef.current = 0;
     }
   }, [tailThumpTriggerKey]);
+  const grumpyPoutRef = useRef<number>(0);
+  useEffect(() => {
+    if (grumpyPoutTriggerKey !== lastGrumpyPoutKeyRef.current) {
+      lastGrumpyPoutKeyRef.current = grumpyPoutTriggerKey;
+      grumpyPoutRef.current = 1.9;
+    }
+  }, [grumpyPoutTriggerKey]);
   const pawShakeRef = useRef<number>(0);
   const hindJumpRef = useRef<number>(0);
   const headPatRef = useRef<number>(0);
@@ -3215,6 +3187,8 @@ export function PetCanvas({
   useEffect(() => {
     if (feedTriggerKey !== lastFeedKeyRef.current) {
       lastFeedKeyRef.current = feedTriggerKey;
+      tailThumpRef.current = 0;
+      grumpyPoutRef.current = 0;
       earFlutterRef.current = 0.78;
       spawnParticles(width * 0.5, height * 0.42, [
         { symbol: "🐟", color: "#e6c26e", size: 20 },
@@ -3300,6 +3274,7 @@ export function PetCanvas({
         earFlutterRef.current > 0 ||
         tailFlickRef.current > 0 ||
         tailThumpRef.current > 0 ||
+        grumpyPoutRef.current > 0 ||
         pawShakeRef.current > 0 ||
         hindJumpRef.current > 0 ||
         headPatRef.current > 0 ||
@@ -3497,14 +3472,24 @@ export function PetCanvas({
 
       const isClassicPerchPawTuck =
         activeNativeOutfit === "classic" && pawShakeRef.current > 0.08;
+      const perchOrPeekClosedEyes =
+        isBlinking ||
+        winkRef.current.remainingSec > 0 ||
+        Boolean(opts.isRestingEyes) ||
+        Boolean(opts.isYawning);
       const peekSprite = isVerticalEdgePeek
-        ? getCowCatTopPeekSprite()
+        ? getCowCatTopPeekSprite(perchOrPeekClosedEyes)
         : isSideEdgePeek && opts.edgePeek
-          ? getCowCatPeekSprite(opts.edgePeek.pose, activeNativeOutfit)
+          ? getCowCatPeekSprite(
+              opts.edgePeek.pose,
+              activeNativeOutfit,
+              perchOrPeekClosedEyes,
+            )
           : isBottomEdgePeek && !isPerchDndSleep
             ? (isClassicPerchPawTuck
                 ? getCowCatMicroPoseSprite("perch_paws_tuck")
-                : null) ?? getCowCatPerchSprite(activeNativeOutfit)
+                : null) ??
+              getCowCatPerchSprite(activeNativeOutfit, perchOrPeekClosedEyes)
             : null;
       const dragSprite = opts.isDragging
         ? getCowCatDragSprite(opts.dragPose, activeNativeOutfit)
@@ -3578,7 +3563,8 @@ export function PetCanvas({
         !opts.isDragging
           ? (isClassicPerchPawTuck
               ? getCowCatMicroPoseSprite("perch_paws_tuck")
-              : null) ?? getCowCatPerchSprite(activeNativeOutfit)
+              : null) ??
+            getCowCatPerchSprite(activeNativeOutfit, perchOrPeekClosedEyes)
           : null;
       const microPoseSprite =
         !opts.isWalking &&
@@ -3588,7 +3574,7 @@ export function PetCanvas({
         !deepSleepSprite &&
         !perchSprite &&
         activeNativeOutfit === "classic"
-          ? tailThumpRef.current > 0.02
+          ? tailThumpRef.current > 0.02 || grumpyPoutRef.current > 0.02
             ? getCowCatGrumpySprite()
             : earFlutterRef.current > 0.08
               ? getCowCatMicroPoseSprite("ears_back")
@@ -3757,6 +3743,18 @@ export function PetCanvas({
           tailThumpRef.current = 0;
         } else {
           tailThumpRef.current = Math.max(0, tailThumpRef.current - dtSec);
+        }
+      }
+      if (grumpyPoutRef.current > 0) {
+        if (
+          opts.isWalking ||
+          opts.isDragging ||
+          opts.isPerched ||
+          opts.edgePeek !== null
+        ) {
+          grumpyPoutRef.current = 0;
+        } else {
+          grumpyPoutRef.current = Math.max(0, grumpyPoutRef.current - dtSec);
         }
       }
       if (pawShakeRef.current > 0) {
