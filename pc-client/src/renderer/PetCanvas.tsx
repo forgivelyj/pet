@@ -42,6 +42,7 @@ import {
   getCowCatPerchSprite,
   getCowCatYawnMouthSprite,
   getCowCatGrumpySprite,
+  getCowCatStudySprite,
   getCowCatSleepTransitionSprite,
   getCowCatSprite,
   getCowCatTailSprite,
@@ -143,6 +144,10 @@ export interface PetCanvasProps {
   grumpyPoutTriggerKey?: number;
   /** True while the cat is in a sustained mild sulking mood (keeps grumpy.webp until coaxed or timed out). */
   isSulking?: boolean;
+  /** True while the cat is in Focus Study DND mode (glasses + open book, calm & quiet). */
+  isFocusStudy?: boolean;
+  /** Monotonic counter incremented on 30-min silent study milestones to float subtle golden sparkles. */
+  studyMilestoneTriggerKey?: number;
   /** Logical CSS width in pixels (defaults to 220). */
   width?: number;
   /** Logical CSS height in pixels (defaults to 200). */
@@ -2991,6 +2996,8 @@ export function PetCanvas({
   tailThumpTriggerKey = 0,
   grumpyPoutTriggerKey = 0,
   isSulking = false,
+  isFocusStudy = false,
+  studyMilestoneTriggerKey = 0,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
   className,
@@ -3009,6 +3016,7 @@ export function PetCanvas({
   const lastFeedKeyRef = useRef<number>(feedTriggerKey);
   const lastTailThumpKeyRef = useRef<number>(tailThumpTriggerKey);
   const lastGrumpyPoutKeyRef = useRef<number>(grumpyPoutTriggerKey);
+  const lastStudyMilestoneKeyRef = useRef<number>(studyMilestoneTriggerKey);
 
   // Mutable refs read inside 60fps rAF loop without restarting the loop
   const renderOptsRef = useRef({
@@ -3033,6 +3041,7 @@ export function PetCanvas({
     walkCadence,
     isFishTeaseMode,
     isSulking,
+    isFocusStudy,
   });
   renderOptsRef.current = {
     dndMode,
@@ -3056,6 +3065,7 @@ export function PetCanvas({
     walkCadence,
     isFishTeaseMode,
     isSulking,
+    isFocusStudy,
   };
 
   const sizeRef = useRef({ width, height });
@@ -3202,6 +3212,17 @@ export function PetCanvas({
       ]);
     }
   }, [feedTriggerKey, height, spawnParticles, width]);
+
+  // Spawn quiet floating sparkles on 30-min Focus Study milestones (silent, non-disruptive)
+  useEffect(() => {
+    if (studyMilestoneTriggerKey !== lastStudyMilestoneKeyRef.current) {
+      lastStudyMilestoneKeyRef.current = studyMilestoneTriggerKey;
+      spawnParticles(width * 0.5, height * 0.34, [
+        { symbol: "✦", color: "#f3d580", size: 14 },
+        { symbol: "📖", color: "#e6c26e", size: 15 },
+      ]);
+    }
+  }, [studyMilestoneTriggerKey, height, spawnParticles, width]);
 
   // Ensure click-through state resets cleanly on unmount
   useEffect(() => {
@@ -3571,10 +3592,18 @@ export function PetCanvas({
               : null) ??
             getCowCatPerchSprite(activeNativeOutfit, perchOrPeekClosedEyes)
           : null;
+      const studySprite =
+        !opts.isWalking &&
+        !opts.isDragging &&
+        !peekSprite &&
+        opts.isFocusStudy
+          ? getCowCatStudySprite()
+          : null;
       const microPoseSprite =
         !opts.isWalking &&
         !opts.isDragging &&
         !peekSprite &&
+        !studySprite &&
         !sleepTransitionSprite &&
         !deepSleepSprite &&
         !perchSprite &&
@@ -3593,6 +3622,7 @@ export function PetCanvas({
       const usingDragSprite = dragSprite !== null;
       const usingWalkVisual = walkRig !== null;
       const usingPerchSprite = perchSprite !== null;
+      const usingStudySprite = studySprite !== null;
       const usingSleepTransitionSprite = sleepTransitionSprite !== null;
       const usingDeepSleepSprite = deepSleepSprite !== null;
       const usingMicroPoseSprite = microPoseSprite !== null;
@@ -3608,6 +3638,7 @@ export function PetCanvas({
       const nextSprite =
         dragSprite ??
         peekSprite ??
+        studySprite ??
         sleepTransitionSprite ??
         deepSleepSprite ??
         perchSprite ??
@@ -3866,7 +3897,7 @@ export function PetCanvas({
       }
 
       drawPetFrame(ctx, logicalW, logicalH, frame, {
-        dndMode: opts.dndMode,
+        dndMode: opts.dndMode && !usingStudySprite,
         connected: opts.connected,
         isStreaming: opts.isStreaming,
         isDragging: opts.isDragging,
@@ -3880,7 +3911,7 @@ export function PetCanvas({
         isRunning: Boolean(opts.isRunning) && !usingPeekSprite,
         facingDir: effectiveFacingDir,
         walkPhaseRad: smoothWalkPhaseRad,
-        idleTiltRad: idleTiltRad + drowsyNodRad,
+        idleTiltRad: usingStudySprite ? 0 : idleTiltRad + drowsyNodRad,
         earFlutterSec: earFlutterRef.current,
         tailFlickSec: tailFlickRef.current,
         tailThumpSec: tailThumpRef.current,
@@ -3898,7 +3929,7 @@ export function PetCanvas({
         drowsyEyelidProgress: drowsyEyelidProgressRef.current,
         isClosingEyes: opts.sleepPhase === "closing_eyes",
         inSleepTransition: inSleepChoreography,
-        isBlinking,
+        isBlinking: isBlinking && !usingStudySprite,
         undressShimmerSec: undressShimmerRef.current,
         wakeStretchSec: wakeStretchRef.current,
         settleProgress,
@@ -3908,9 +3939,20 @@ export function PetCanvas({
         isBottomEdgePeek,
         isSleepLoaf: usingDeepSleepSprite && opts.deepSleepPose === "loaf",
         isSleepCrouch: sleepCrouchSprite !== null,
-        isYawning: opts.isYawning && !usingDeepSleepSprite && !usingDragSprite && !usingWalkVisual,
-        isRestingEyes: opts.isRestingEyes && !usingDeepSleepSprite && !usingDragSprite && !usingWalkVisual,
-        yawnMouthSprite: opts.isYawning ? getCowCatYawnMouthSprite() : null,
+        isYawning:
+          opts.isYawning &&
+          !usingStudySprite &&
+          !usingDeepSleepSprite &&
+          !usingDragSprite &&
+          !usingWalkVisual,
+        isRestingEyes:
+          opts.isRestingEyes &&
+          !usingStudySprite &&
+          !usingDeepSleepSprite &&
+          !usingDragSprite &&
+          !usingWalkVisual,
+        yawnMouthSprite:
+          opts.isYawning && !usingStudySprite ? getCowCatYawnMouthSprite() : null,
         dreamTwitchSec,
         dreamBubble: dreamBubble
           ? {
@@ -3929,6 +3971,7 @@ export function PetCanvas({
           usingDragSprite ||
           usingWalkVisual ||
           usingPerchSprite ||
+          usingStudySprite ||
           usingSleepTransitionSprite ||
           usingDeepSleepSprite
             ? null

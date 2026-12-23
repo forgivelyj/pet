@@ -1020,6 +1020,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const [feedTriggerKey, setFeedTriggerKey] = useState(0);
   const [tailThumpTriggerKey, setTailThumpTriggerKey] = useState(0);
   const [grumpyPoutTriggerKey, setGrumpyPoutTriggerKey] = useState(0);
+  const [isFocusStudy, setIsFocusStudy] = useState(false);
+  const isFocusStudyRef = useRef(false);
+  isFocusStudyRef.current = isFocusStudy;
+  const [studyMilestoneTriggerKey, setStudyMilestoneTriggerKey] = useState(0);
 
   const clearEdgePeekTimers = useCallback(() => {
     for (const id of edgePeekTimersRef.current) {
@@ -1272,10 +1276,16 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const handleToggleSleepRef = useRef<() => void>(() => {});
 
   const exitDndIfActive = useCallback(() => {
-    if (!petStateRef.current.dnd_mode && !manualSleepActiveRef.current) {
+    if (
+      !petStateRef.current.dnd_mode &&
+      !manualSleepActiveRef.current &&
+      !isFocusStudyRef.current
+    ) {
       return;
     }
     manualSleepActiveRef.current = false;
+    isFocusStudyRef.current = false;
+    setIsFocusStudy(false);
     setShowEdgeDndPrompt(false);
     setSleepStage("awake");
     setSleepPhase("none");
@@ -1337,7 +1347,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handlePetHead = useCallback(
     (intensity: number) => {
-      if (petStateRef.current.dnd_mode || sleepStageRef.current === "deep") {
+      if (
+        petStateRef.current.dnd_mode ||
+        sleepStageRef.current === "deep" ||
+        isFocusStudyRef.current
+      ) {
         return;
       }
       markUserInteraction();
@@ -1412,6 +1426,24 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
+      if (isFocusStudyRef.current) {
+        if (isDoubleTap) {
+          exitDndIfActive();
+          markUserInteraction();
+          emitPlayfulReaction(
+            "happy",
+            "none",
+            "辛苦啦！摘下眼镜休息一下，本喵随时陪你玩 ☀",
+          );
+        } else {
+          emitPlayfulReaction(
+            "idle",
+            "none",
+            "嘘…本喵正在认真看书陪你专注呢，双击结束工作/学习模式 📖",
+          );
+        }
+        return;
+      }
       const isVisuallyDeepAsleep =
         sleepStageRef.current === "deep" ||
         (petStateRef.current.dnd_mode &&
@@ -2317,12 +2349,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const sleepSeqTimersRef = useRef<number[]>([]);
 
   const isSleepy =
-    petState.dnd_mode ||
-    sleepStage !== "awake" ||
-    sleepPhase === "closing_eyes" ||
-    sleepPhase === "undressing" ||
-    sleepPhase === "settling" ||
-    (intentState.emotion === "sleepy" && !noseSquintActiveRef.current);
+    !isFocusStudy &&
+    (petState.dnd_mode ||
+      sleepStage !== "awake" ||
+      sleepPhase === "closing_eyes" ||
+      sleepPhase === "undressing" ||
+      sleepPhase === "settling" ||
+      (intentState.emotion === "sleepy" && !noseSquintActiveRef.current));
 
   const clearSleepSequenceTimers = useCallback(() => {
     for (const id of sleepSeqTimersRef.current) {
@@ -2340,10 +2373,112 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     };
   }, [clearSleepSequenceTimers]);
 
+  // Silent, non-disruptive Work/Study Easter Eggs every 30 min (zero voice/sound, gentle auto-fading bubble + sparkle)
+  useEffect(() => {
+    if (!isFocusStudy) {
+      return;
+    }
+    let step = 0;
+    let lastIdx = -1;
+    const intervalId = window.setInterval(() => {
+      if (!isFocusStudyRef.current) {
+        return;
+      }
+      step += 1;
+      const hoursVal = step * 0.5;
+      const hoursLabel = Number.isInteger(hoursVal)
+        ? String(hoursVal)
+        : hoursVal.toFixed(1);
+      const pool = [
+        "智商 +10 📖",
+        "本喵觉得自己离猫猫大学又近了一步 🎓",
+        "书中自有黄金屋，书中自有小鱼干… 📖✨",
+        "我不累，我还能继续专注…",
+        `专注满 ${hoursLabel} 小时啦！记得悄悄喝口水润润喉哦 💧`,
+        `专注满 ${hoursLabel} 小时啦！远眺放松一下眼睛、活动活动肩颈吧 🌿`,
+        `已经认真专注 ${hoursLabel} 小时啦，继续保持好状态 📝`,
+        "翻过一页新知识 ✨（本喵也在认真做笔记）",
+        `专注满 ${hoursLabel} 小时啦！喝口水歇 10 秒再继续，效率更高 💧`,
+      ];
+      let idx = Math.floor(Math.random() * pool.length);
+      if (idx === lastIdx) {
+        idx = (idx + 1) % pool.length;
+      }
+      lastIdx = idx;
+      setStudyMilestoneTriggerKey((k) => k + 1);
+      emitPlayfulReaction("idle", "none", pool[idx]);
+    }, 30 * 60 * 1000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [emitPlayfulReaction, isFocusStudy]);
+
+  const handleToggleFocusStudy = useCallback(() => {
+    setContextMenu(null);
+    clearSleepSequenceTimers();
+    clearSulk();
+    setShowEdgeDndPrompt(false);
+    if (isFocusStudyRef.current) {
+      exitDndIfActive();
+      markUserInteraction();
+      emitPlayfulReaction(
+        "happy",
+        "none",
+        "辛苦啦！摘下眼镜休息一下，本喵随时陪你玩 ☀",
+      );
+      return;
+    }
+    stopFishTeaseMode(false);
+    clearEdgePeekTimers();
+    if (edgePeekRef.current !== null) {
+      setEdgePeek(null);
+    }
+    if (isPerchedOnWindowRef.current) {
+      void tauriBridge.detachWindowPerch();
+    }
+    manualSleepActiveRef.current = false;
+    setSleepStage("awake");
+    setSleepPhase("none");
+    isFocusStudyRef.current = true;
+    setIsFocusStudy(true);
+    petStateRef.current = {
+      ...petStateRef.current,
+      dnd_mode: true,
+      current_emotion: "idle",
+    };
+    setPetState((prev) => ({
+      ...prev,
+      dnd_mode: true,
+      current_emotion: "idle",
+    }));
+    handleSendEvent("dnd_changed", "quick_dock", {
+      enabled: true,
+      reason: "focus_study_mode",
+    });
+    emitPlayfulReaction(
+      "idle",
+      "none",
+      "眼镜戴好、书本摊开！进入工作/学习勿扰模式，本喵安静陪你专注 📖",
+    );
+  }, [
+    clearEdgePeekTimers,
+    clearSleepSequenceTimers,
+    clearSulk,
+    emitPlayfulReaction,
+    exitDndIfActive,
+    handleSendEvent,
+    markUserInteraction,
+    stopFishTeaseMode,
+  ]);
+
   const handleToggleSleep = useCallback(() => {
     setContextMenu(null);
     clearSleepSequenceTimers();
     clearSulk();
+    if (isFocusStudyRef.current) {
+      isFocusStudyRef.current = false;
+      setIsFocusStudy(false);
+    }
     setShowEdgeDndPrompt(false);
     noseSquintActiveRef.current = false;
     if (noseSquintTimerRef.current !== null) {
@@ -3494,6 +3629,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             tailThumpTriggerKey={tailThumpTriggerKey}
             grumpyPoutTriggerKey={grumpyPoutTriggerKey}
             isSulking={isSulking}
+            isFocusStudy={isFocusStudy}
+            studyMilestoneTriggerKey={studyMilestoneTriggerKey}
             width={canvasWidth}
             height={canvasHeight}
             onPetHead={handlePetHead}
@@ -3522,6 +3659,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                 stopFishTeaseMode(false);
                 handleToggleSleep();
               }}
+              isFocusStudy={isFocusStudy}
+              onToggleFocusStudy={handleToggleFocusStudy}
               onFeedFish={handleFeedFish}
               isFishTeaseMode={isFishTeaseMode}
               onToggleFishTease={handleToggleFishTease}

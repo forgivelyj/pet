@@ -40,6 +40,9 @@ export interface QuickActionDockProps {
   onToggleDnd?: () => void;
   isSleepy: boolean;
   onToggleSleep: () => void;
+  /** Focus Study DND mode: cat wears glasses with an open book and quietly studies alongside the user. */
+  isFocusStudy?: boolean;
+  onToggleFocusStudy?: () => void;
   /** Feed the pet a fish treat for a playful animation & reaction. */
   onFeedFish?: () => void;
   /** Fish Tease Mode: cat chases the user's cursor like a dangling dried fish. */
@@ -225,16 +228,24 @@ function DockIcon({ name }: { name: DockIconName }): ReactElement {
           aria-hidden="true"
         >
           <path
-            d="M14.9 12.7A5.85 5.85 0 0 1 7.3 5.1A5.95 5.95 0 1 0 14.9 12.7Z"
+            d="M6.4 8.2C6.4 6.1 8 4.4 10 4.4C12 4.4 13.6 6.1 13.6 8.2V11.1L14.9 12.8C15.1 13.1 14.9 13.5 14.5 13.5H5.5C5.1 13.5 4.9 13.1 5.1 12.8L6.4 11.1V8.2Z"
             fill="currentColor"
             fillOpacity="0.14"
             stroke="currentColor"
-            strokeWidth="1.5"
+            strokeWidth="1.45"
             strokeLinejoin="round"
           />
           <path
-            d="M14.5 4.2L15.05 5.55L16.4 6.1L15.05 6.65L14.5 8.0L13.95 6.65L12.6 6.1L13.95 5.55L14.5 4.2Z"
-            fill="currentColor"
+            d="M8.5 15.1C8.8 15.8 9.35 16.2 10 16.2C10.65 16.2 11.2 15.8 11.5 15.1"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+          />
+          <path
+            d="M4.2 4.2L15.8 15.8"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
           />
         </svg>
       );
@@ -305,6 +316,8 @@ export function QuickActionDock({
   onAbort,
   isSleepy,
   onToggleSleep,
+  isFocusStudy = false,
+  onToggleFocusStudy,
   onFeedFish,
   isFishTeaseMode = false,
   onToggleFishTease,
@@ -316,22 +329,26 @@ export function QuickActionDock({
   const [text, setText] = useState("");
   const [isWardrobeOpen, setIsWardrobeOpen] = useState(false);
   const [isFishMenuOpen, setIsFishMenuOpen] = useState(false);
+  const [isQuietMenuOpen, setIsQuietMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isChatOpen) {
       setIsWardrobeOpen(false);
       setIsFishMenuOpen(false);
+      setIsQuietMenuOpen(false);
       inputRef.current?.focus();
     }
   }, [isChatOpen]);
 
   const isBusy = isStreaming || isSpeaking;
+  const isQuietActive = isSleepy || isFocusStudy;
   const isShown =
     visible ||
     isChatOpen ||
     isWardrobeOpen ||
     isFishMenuOpen ||
+    isQuietMenuOpen ||
     isFishTeaseMode ||
     isRecording ||
     isBusy;
@@ -452,18 +469,43 @@ export function QuickActionDock({
 
         <button
           type="button"
-          className={`quick-dock__btn${isSleepy ? " is-active" : ""}`}
+          className={`quick-dock__btn${isQuietActive || isQuietMenuOpen ? " is-active" : ""}`}
           onClick={() => {
+            if (isChatOpen) {
+              onCloseChat();
+            }
             setIsWardrobeOpen(false);
             setIsFishMenuOpen(false);
-            onToggleSleep();
+            if (isFocusStudy && onToggleFocusStudy) {
+              setIsQuietMenuOpen(false);
+              onToggleFocusStudy();
+            } else if (isSleepy) {
+              setIsQuietMenuOpen(false);
+              onToggleSleep();
+            } else if (onToggleFocusStudy) {
+              setIsQuietMenuOpen((prev) => !prev);
+            } else {
+              onToggleSleep();
+            }
           }}
-          title={isSleepy ? "唤醒猫咪" : "小憩 · 免打扰"}
-          aria-label={isSleepy ? "唤醒猫咪" : "小憩 · 免打扰"}
-          aria-pressed={isSleepy}
+          title={
+            isFocusStudy
+              ? "结束工作/学习勿扰"
+              : isSleepy
+                ? "唤醒猫咪"
+                : "免打扰（睡觉 / 工作学习）"
+          }
+          aria-label={
+            isFocusStudy
+              ? "结束工作/学习勿扰"
+              : isSleepy
+                ? "唤醒猫咪"
+                : "免打扰（睡觉 / 工作学习）"
+          }
+          aria-pressed={isQuietActive || isQuietMenuOpen}
           data-testid="quick-sleep-btn"
         >
-          <DockIcon name={isSleepy ? "wake" : "sleep"} />
+          <DockIcon name={isQuietActive ? "wake" : "sleep"} />
         </button>
 
         <button
@@ -472,6 +514,7 @@ export function QuickActionDock({
           onClick={() => {
             setIsWardrobeOpen(false);
             setIsFishMenuOpen(false);
+            setIsQuietMenuOpen(false);
             onOpenPanel();
           }}
           title="设置"
@@ -481,6 +524,39 @@ export function QuickActionDock({
           <DockIcon name="settings" />
         </button>
       </div>
+
+      {isQuietMenuOpen && onToggleFocusStudy && (
+        <div
+          className="quick-costume-bar"
+          role="group"
+          aria-label="免打扰模式选择"
+          data-testid="quick-quiet-bar"
+          data-pet-interactive="true"
+        >
+          <button
+            type="button"
+            className="quick-costume-bar__pill"
+            data-testid="dock-quiet-sleep"
+            onClick={() => {
+              setIsQuietMenuOpen(false);
+              onToggleSleep();
+            }}
+          >
+            去睡觉
+          </button>
+          <button
+            type="button"
+            className="quick-costume-bar__pill"
+            data-testid="dock-quiet-study"
+            onClick={() => {
+              setIsQuietMenuOpen(false);
+              onToggleFocusStudy();
+            }}
+          >
+            工作/学习
+          </button>
+        </div>
+      )}
 
       {isFishMenuOpen && onFeedFish && onToggleFishTease && (
         <div
