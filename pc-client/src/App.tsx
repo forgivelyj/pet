@@ -963,23 +963,44 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     setInteractionTick((n) => n + 1);
   }, []);
 
-  const handlePetHead = useCallback(
-    (intensity: number) => {
-      markUserInteraction();
-      if (client.isConnected()) {
-        client.sendEvent("pet_head", "mouse_click", {
-          intensity,
-          text: null,
-        });
-      } else {
-        localBrainRef.current?.handleEvent("pet_head", "mouse_click", {
-          intensity,
-          text: null,
-        });
+  const [isSulking, setIsSulking] = useState(false);
+  const sulkRef = useRef<{
+    active: boolean;
+    coaxCount: number;
+    timerId: number | null;
+  }>({ active: false, coaxCount: 0, timerId: null });
+
+  const clearSulk = useCallback(() => {
+    if (sulkRef.current.timerId !== null) {
+      window.clearTimeout(sulkRef.current.timerId);
+    }
+    sulkRef.current = { active: false, coaxCount: 0, timerId: null };
+    setIsSulking(false);
+  }, []);
+
+  const enterSulk = useCallback(
+    (durationMs = 12_000) => {
+      if (sulkRef.current.timerId !== null) {
+        window.clearTimeout(sulkRef.current.timerId);
       }
+      sulkRef.current.active = true;
+      sulkRef.current.coaxCount = 0;
+      setIsSulking(true);
+      sulkRef.current.timerId = window.setTimeout(() => {
+        sulkRef.current = { active: false, coaxCount: 0, timerId: null };
+        setIsSulking(false);
+      }, durationMs);
     },
-    [client, markUserInteraction],
+    [],
   );
+
+  useEffect(() => {
+    return () => {
+      if (sulkRef.current.timerId !== null) {
+        window.clearTimeout(sulkRef.current.timerId);
+      }
+    };
+  }, []);
 
   const [isDraggingPet, setIsDraggingPet] = useState(false);
   const [dragPose, setDragPose] = useState<DragPose>("scruff");
@@ -1246,8 +1267,102 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     [clearEdgePeekTimers, emitPlayfulReaction, returnFromEdgePeek],
   );
 
+  const isPerchedOnWindowRef = useRef(false);
+  const sleepStageRef = useRef<SleepStage>("awake");
+  const handleToggleSleepRef = useRef<() => void>(() => {});
+
+  const exitDndIfActive = useCallback(() => {
+    if (!petStateRef.current.dnd_mode && !manualSleepActiveRef.current) {
+      return;
+    }
+    manualSleepActiveRef.current = false;
+    setShowEdgeDndPrompt(false);
+    setSleepStage("awake");
+    setSleepPhase("none");
+    petStateRef.current = {
+      ...petStateRef.current,
+      dnd_mode: false,
+      current_emotion: "idle",
+    };
+    setPetState((prev) => ({
+      ...prev,
+      dnd_mode: false,
+      current_emotion: "idle",
+    }));
+    if (client.isConnected()) {
+      client.sendEvent("dnd_changed", "quick_dock", {
+        enabled: false,
+        reason: "user_interaction",
+      });
+      client.sendEvent("system_idle", "quick_dock", {
+        enabled: false,
+        idle_seconds: 0,
+      });
+    } else {
+      localBrainRef.current?.handleEvent("dnd_changed", "quick_dock", {
+        enabled: false,
+        reason: "user_interaction",
+      });
+    }
+  }, [client]);
+
+  const tryCoaxSulk = useCallback((): boolean => {
+    if (!sulkRef.current.active) {
+      return false;
+    }
+    if (sulkRef.current.coaxCount === 0) {
+      sulkRef.current.coaxCount = 1;
+      if (sulkRef.current.timerId !== null) {
+        window.clearTimeout(sulkRef.current.timerId);
+      }
+      sulkRef.current.timerId = window.setTimeout(() => {
+        sulkRef.current = { active: false, coaxCount: 0, timerId: null };
+        setIsSulking(false);
+      }, 10_000);
+      emitPlayfulReaction(
+        "idle",
+        "none",
+        "哼…摸一下就想糊弄过去吗？再哄哄本喵…",
+      );
+      return true;
+    }
+    clearSulk();
+    emitPlayfulReaction(
+      "happy",
+      "wiggle",
+      "好吧好吧，看在你这么诚心哄本喵的份上，原谅你啦喵 ♥",
+    );
+    return true;
+  }, [clearSulk, emitPlayfulReaction]);
+
+  const handlePetHead = useCallback(
+    (intensity: number) => {
+      if (petStateRef.current.dnd_mode || sleepStageRef.current === "deep") {
+        return;
+      }
+      markUserInteraction();
+      if (tryCoaxSulk()) {
+        return;
+      }
+      if (client.isConnected()) {
+        client.sendEvent("pet_head", "mouse_click", {
+          intensity,
+          text: null,
+        });
+      } else {
+        localBrainRef.current?.handleEvent("pet_head", "mouse_click", {
+          intensity,
+          text: null,
+        });
+      }
+    },
+    [client, markUserInteraction, tryCoaxSulk],
+  );
+
   const handleDragStart = useCallback(
     (grabZone?: PetBodyZone | null) => {
+      exitDndIfActive();
+      clearSulk();
       markUserInteraction();
       setContextMenu(null);
       const isScruffContext =
@@ -1275,7 +1390,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       emitPlayfulReaction(reaction.emotion, reaction.action, reaction.text);
       void tauriBridge.startWindowDrag();
     },
-    [clearEdgePeekTimers, emitPlayfulReaction, markUserInteraction],
+    [clearEdgePeekTimers, clearSulk, emitPlayfulReaction, exitDndIfActive, markUserInteraction],
   );
 
   const bellyPokeRef = useRef<{ count: number; lastMs: number }>({
@@ -1294,9 +1409,6 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     count: 0,
     lastMs: 0,
   });
-  const isPerchedOnWindowRef = useRef(false);
-  const sleepStageRef = useRef<SleepStage>("awake");
-  const handleToggleSleepRef = useRef<() => void>(() => {});
 
   const handleTouchZone = useCallback(
     (zone: PetBodyZone, isDoubleTap: boolean) => {
@@ -1375,9 +1487,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const now = Date.now();
         const prev = facePokeRef.current;
         const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
-        if (!isPerchPose && nextCount >= 3) {
+        if (!isPerchPose && (nextCount >= 3 || sulkRef.current.active)) {
           facePokeRef.current = { count: 0, lastMs: 0 };
           setGrumpyPoutTriggerKey((k) => k + 1);
+          enterSulk(10_000);
           emitPlayfulReaction(
             "idle",
             "none",
@@ -1397,9 +1510,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const now = Date.now();
         const prev = facePokeRef.current;
         const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
-        if (!isPerchPose && nextCount >= 3) {
+        if (!isPerchPose && (nextCount >= 3 || sulkRef.current.active)) {
           facePokeRef.current = { count: 0, lastMs: 0 };
           setGrumpyPoutTriggerKey((k) => k + 1);
+          enterSulk(10_000);
           emitPlayfulReaction(
             "idle",
             "none",
@@ -1439,9 +1553,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const now = Date.now();
         const prev = facePokeRef.current;
         const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
-        if (!isPerchPose && nextCount >= 3) {
+        if (!isPerchPose && (nextCount >= 3 || sulkRef.current.active)) {
           facePokeRef.current = { count: 0, lastMs: 0 };
           setGrumpyPoutTriggerKey((k) => k + 1);
+          enterSulk(10_000);
           emitPlayfulReaction(
             "idle",
             "none",
@@ -1458,6 +1573,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           );
         }
       } else if (zone === "chin") {
+        if (tryCoaxSulk()) {
+          return;
+        }
         emitPlayfulReaction(
           "happy",
           "none",
@@ -1466,6 +1584,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             : "呼噜呼噜…挠下巴最舒服了喵 ♥",
         );
       } else if (zone === "ears") {
+        if (sulkRef.current.active) {
+          enterSulk(10_000);
+          emitPlayfulReaction("idle", "none", "哼，还在闹别扭呢，别捏本喵耳朵啦…");
+          return;
+        }
         emitPlayfulReaction(
           isDoubleTap ? "happy" : "listening",
           "none",
@@ -1474,6 +1597,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             : "哎呀别捏我耳朵啦，痒痒的喵~ ✨",
         );
       } else if (zone === "chest") {
+        if (sulkRef.current.active) {
+          enterSulk(10_000);
+          emitPlayfulReaction("idle", "none", "哼，还在闹别扭呢，别乱戳啦…");
+          return;
+        }
         emitPlayfulReaction(
           "surprised",
           "none",
@@ -1482,6 +1610,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             : "？为什么戳我呀喵？",
         );
       } else if (zone === "back") {
+        if (sulkRef.current.active) {
+          enterSulk(10_000);
+          emitPlayfulReaction("idle", "none", "哼，别光拍背，要哄本喵就乖乖摸额头或挠下巴啦…");
+          return;
+        }
         emitPlayfulReaction(
           "happy",
           "none",
@@ -1490,6 +1623,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             : "呼噜…摸背好舒服，尾巴都跟着开心晃起来啦喵 ♥",
         );
       } else if (zone === "bell") {
+        if (sulkRef.current.active) {
+          enterSulk(10_000);
+          emitPlayfulReaction("idle", "none", "哼，摇铃铛也没用，本喵还在生闷气呢…");
+          return;
+        }
         const preset = resolveCostumePreset(appSettings.costume);
         const neckLine =
           preset === "nova_gentleman"
@@ -1510,9 +1648,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const nextCount = now - prev.lastMs <= 7000 ? prev.count + 1 : 1;
         if (nextCount >= 3) {
           pawPokeRef.current = { count: 0, lastMs: 0 };
+          clearSulk();
           triggerWalkAway("好啦好啦老碰我爪爪，本喵走开躲一会儿喵~ 🐾");
         } else {
           pawPokeRef.current = { count: nextCount, lastMs: now };
+          if (sulkRef.current.active) {
+            enterSulk(10_000);
+          }
           emitPlayfulReaction(
             nextCount === 2 ? "surprised" : "idle",
             "none",
@@ -1535,9 +1677,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const nextCount = now - prev.lastMs <= 7000 ? prev.count + 1 : 1;
         if (nextCount >= 3) {
           pawPokeRef.current = { count: 0, lastMs: 0 };
+          clearSulk();
           triggerWalkAway("呜哇老戳爪爪，本喵走远一点凉快去啦喵~ 🐾");
         } else {
           pawPokeRef.current = { count: nextCount, lastMs: now };
+          if (sulkRef.current.active) {
+            enterSulk(10_000);
+          }
           emitPlayfulReaction(
             "surprised",
             "bounce",
@@ -1552,6 +1698,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const nextCount = now - prev.lastMs <= 8000 ? prev.count + 1 : 1;
         if (nextCount >= 3) {
           bellyPokeRef.current = { count: 0, lastMs: 0 };
+          clearSulk();
           triggerFlailEscapeAndPeek();
           emitPlayfulReaction(
             "surprised",
@@ -1560,6 +1707,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           );
         } else {
           bellyPokeRef.current = { count: nextCount, lastMs: now };
+          if (sulkRef.current.active) {
+            enterSulk(10_000);
+          }
           emitPlayfulReaction(
             "surprised",
             "bounce",
@@ -1572,9 +1722,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         const now = Date.now();
         const prev = tailPokeRef.current;
         const nextCount = now - prev.lastMs <= 6000 ? prev.count + 1 : 1;
-        if (!isPerchPose && nextCount >= 3) {
+        if (!isPerchPose && (nextCount >= 3 || sulkRef.current.active)) {
           tailPokeRef.current = { count: 0, lastMs: 0 };
           setTailThumpTriggerKey((k) => k + 1);
+          enterSulk(12_000);
           emitPlayfulReaction(
             "idle",
             "none",
@@ -1594,18 +1745,27 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     },
     [
       appSettings.costume,
+      clearSulk,
       emitPlayfulReaction,
+      enterSulk,
       markUserInteraction,
       returnFromEdgePeek,
       triggerFlailEscapeAndPeek,
       triggerWalkAway,
+      tryCoaxSulk,
     ],
   );
 
   const handleRubHead = useCallback(() => {
+    exitDndIfActive();
     markUserInteraction();
+    if (sulkRef.current.active) {
+      clearSulk();
+      emitPlayfulReaction("happy", "wiggle", "好吧好吧，手法还算不错，原谅你啦喵 ♥");
+      return;
+    }
     emitPlayfulReaction("shy", "wiggle", "呼噜呼噜~ 铲屎官手法真好喵 ♥");
-  }, [emitPlayfulReaction, markUserInteraction]);
+  }, [clearSulk, emitPlayfulReaction, exitDndIfActive, markUserInteraction]);
 
   const fishFeedStreakRef = useRef<{ count: number; lastMs: number }>({
     count: 0,
@@ -1613,11 +1773,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   });
 
   const handleFeedFish = useCallback(() => {
+    exitDndIfActive();
     markUserInteraction();
     setContextMenu(null);
 
     const now = Date.now();
     const isUpsetOrHiding =
+      sulkRef.current.active ||
       bellyPokeRef.current.count > 0 ||
       pawPokeRef.current.count > 0 ||
       tailPokeRef.current.count > 0 ||
@@ -1627,6 +1789,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       (edgePeekRef.current !== null && edgePeekRef.current.side !== "bottom");
 
     if (isUpsetOrHiding) {
+      clearSulk();
       bellyPokeRef.current = { count: 0, lastMs: 0 };
       pawPokeRef.current = { count: 0, lastMs: 0 };
       tailPokeRef.current = { count: 0, lastMs: 0 };
@@ -1699,6 +1862,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       stopFishTeaseMode(true);
       return;
     }
+    exitDndIfActive();
+    clearSulk();
     clearEdgePeekTimers();
     setEdgePeek(null);
     setShowEdgeDndPrompt(false);
@@ -1709,7 +1874,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       "bounce",
       "小鱼干逗猫模式开启！快晃动鼠标，本喵要追上去啦喵~ 🐟✨",
     );
-  }, [clearEdgePeekTimers, emitPlayfulReaction, markUserInteraction, stopFishTeaseMode]);
+  }, [
+    clearEdgePeekTimers,
+    clearSulk,
+    emitPlayfulReaction,
+    exitDndIfActive,
+    markUserInteraction,
+    stopFishTeaseMode,
+  ]);
 
   useEffect(() => {
     let disposed = false;
@@ -1879,6 +2051,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleSendText = useCallback(
     (text: string) => {
+      exitDndIfActive();
       markUserInteraction();
       void audioPlayerRef.current?.resume();
       if (client.isConnected()) {
@@ -1889,7 +2062,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         });
       }
     },
-    [client, markUserInteraction],
+    [client, exitDndIfActive, markUserInteraction],
   );
 
   const triggerLocalBargeIn = useCallback(
@@ -1965,6 +2138,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       return;
     }
 
+    exitDndIfActive();
     markUserInteraction();
     setVoiceError(null);
     // Immediate <10ms barge-in mute before starting a new uplink voice turn.
@@ -2169,6 +2343,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
   const handleToggleSleep = useCallback(() => {
     setContextMenu(null);
     clearSleepSequenceTimers();
+    clearSulk();
     setShowEdgeDndPrompt(false);
     noseSquintActiveRef.current = false;
     if (noseSquintTimerRef.current !== null) {
@@ -3318,6 +3493,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             feedTriggerKey={feedTriggerKey}
             tailThumpTriggerKey={tailThumpTriggerKey}
             grumpyPoutTriggerKey={grumpyPoutTriggerKey}
+            isSulking={isSulking}
             width={canvasWidth}
             height={canvasHeight}
             onPetHead={handlePetHead}

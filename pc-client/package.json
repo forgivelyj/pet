@@ -1,7 +1,7 @@
 {
   "name": "pet-pc-client",
   "private": true,
-  "version": "0.2.19",
+  "version": "0.2.20",
   "type": "module",
   "description": "AI Desktop Pet PC digital-twin client (Tauri v2 + React + Vite + Canvas)",
   "scripts": {

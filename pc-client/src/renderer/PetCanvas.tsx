@@ -141,6 +141,8 @@ export interface PetCanvasProps {
   tailThumpTriggerKey?: number;
   /** Monotonic counter incremented on repeated face (eye/nose/mouth) pokes for a brief grumpy pout (no tail thump). */
   grumpyPoutTriggerKey?: number;
+  /** True while the cat is in a sustained mild sulking mood (keeps grumpy.webp until coaxed or timed out). */
+  isSulking?: boolean;
   /** Logical CSS width in pixels (defaults to 220). */
   width?: number;
   /** Logical CSS height in pixels (defaults to 200). */
@@ -2988,6 +2990,7 @@ export function PetCanvas({
   feedTriggerKey = 0,
   tailThumpTriggerKey = 0,
   grumpyPoutTriggerKey = 0,
+  isSulking = false,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
   className,
@@ -3029,6 +3032,7 @@ export function PetCanvas({
     walkPhaseRad,
     walkCadence,
     isFishTeaseMode,
+    isSulking,
   });
   renderOptsRef.current = {
     dndMode,
@@ -3051,6 +3055,7 @@ export function PetCanvas({
     walkPhaseRad,
     walkCadence,
     isFishTeaseMode,
+    isSulking,
   };
 
   const sizeRef = useRef({ width, height });
@@ -3574,7 +3579,9 @@ export function PetCanvas({
         !deepSleepSprite &&
         !perchSprite &&
         activeNativeOutfit === "classic"
-          ? tailThumpRef.current > 0.02 || grumpyPoutRef.current > 0.02
+          ? tailThumpRef.current > 0.02 ||
+            grumpyPoutRef.current > 0.02 ||
+            Boolean(opts.isSulking)
             ? getCowCatGrumpySprite()
             : earFlutterRef.current > 0.08
               ? getCowCatMicroPoseSprite("ears_back")
