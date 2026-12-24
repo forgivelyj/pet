@@ -1675,13 +1675,13 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           emitPlayfulReaction("idle", "none", "哼，摇铃铛也没用，本喵还在生闷气呢…");
           return;
         }
-        const preset = resolveCostumePreset(appSettings.costume);
+        const equippedNeckwear = normalizeCostumeSettings(appSettings.costume).neckwear;
         const neckLine =
-          preset === "nova_gentleman"
+          equippedNeckwear === "gentleman_coat"
             ? isDoubleTap
               ? "领结和马甲领口已经被你理得笔挺啦，本喵很满意喵~"
               : "帮本喵整理领结和衣领吗？真有绅士风度喵~"
-            : preset === "nova_lady"
+            : equippedNeckwear === "lady_capelet"
               ? isDoubleTap
                 ? "蝴蝶结和珍珠蕾丝披肩理得漂漂亮亮啦喵~"
                 : "帮本喵整理领口蝴蝶结吗？要轻柔一点哦喵~"
@@ -3313,8 +3313,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     };
   }, []);
 
-  // Free base release ships with the original cow-cat only; flip to true for Christmas outfit DLC
-  const ENABLE_WARDROBE_FOR_BASE_RELEASE = false;
+  // Paper-doll Rig wardrobe ships natively with lightweight socket-anchored accessory layers
+  const ENABLE_WARDROBE_FOR_BASE_RELEASE = true;
   const activeCostumePreset = resolveCostumePreset(appSettings.costume);
 
   const handleSelectCostumePreset = useCallback(
@@ -3331,7 +3331,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           ? "戴上绯红礼帽与单片眼镜，本喵现在是 NOVA 绅士喵！"
           : nextPreset === "nova_lady"
             ? "换上珍珠蕾丝短披肩和玫瑰羽帽，今天优雅登场喵~"
-            : "换回经典猫咪造型啦，轻松自在喵！";
+            : nextPreset === "christmas_gala"
+              ? "换上红绿松绒星芒礼帽与蕾丝披肩，祝铲屎官圣诞快乐喵~"
+              : "换回经典猫咪造型啦，轻松自在喵！";
       emitPlayfulReaction("happy", "bounce", line);
     },
     [appSettings, emitPlayfulReaction, handleSaveAppSettings, markUserInteraction],

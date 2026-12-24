@@ -159,7 +159,12 @@ export type PetCostumeEyewear = "none" | "monocle";
 export type PetCostumeNeckwear = "none" | "gentleman_coat" | "lady_capelet";
 export type PetCostumeTailwear = "none" | "lady_star_lace";
 export type PetCostumePawwear = "none" | "lady_cuffs";
-export type PetCostumePreset = "classic" | "nova_gentleman" | "nova_lady" | "custom";
+export type PetCostumePreset =
+  | "classic"
+  | "nova_gentleman"
+  | "nova_lady"
+  | "christmas_gala"
+  | "custom";
 
 export interface PetCostumeSettings {
   hat: PetCostumeHat;
@@ -202,6 +207,13 @@ export const COSTUME_PRESETS: Record<
     tailwear: "lady_star_lace",
     pawwear: "lady_cuffs",
   },
+  christmas_gala: {
+    hat: "gentleman_red",
+    eyewear: "none",
+    neckwear: "lady_capelet",
+    tailwear: "lady_star_lace",
+    pawwear: "lady_cuffs",
+  },
 };
 
 export function resolveCostumePreset(
@@ -234,6 +246,15 @@ export function resolveCostumePreset(
     c.pawwear === "lady_cuffs"
   ) {
     return "nova_lady";
+  }
+  if (
+    c.hat === "gentleman_red" &&
+    c.eyewear === "none" &&
+    c.neckwear === "lady_capelet" &&
+    c.tailwear === "lady_star_lace" &&
+    c.pawwear === "lady_cuffs"
+  ) {
+    return "christmas_gala";
   }
   return "custom";
 }

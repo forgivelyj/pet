@@ -604,6 +604,7 @@ export function QuickActionDock({
               { id: "classic", label: "原版" },
               { id: "nova_gentleman", label: "绅士" },
               { id: "nova_lady", label: "淑女" },
+              { id: "christmas_gala", label: "圣诞" },
             ] as const
           ).map((item) => (
             <button

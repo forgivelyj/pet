@@ -52,13 +52,16 @@ import {
   preloadCowCatSprites,
   type DeepSleepPose,
   type DragPose,
-  type NativeOutfitId,
   type PeekPose,
 } from "./petSprites";
 import {
-  resolveCostumePreset,
-  type PetCostumeSettings,
-} from "../ws/localBrain";
+  drawPaperDollCostume,
+  syncPaperDollAccessoryCache,
+  type HeadSocketTransform,
+  type PaperDollPoseMode,
+  type PerchTailSocketTransform,
+} from "./paperDollRig";
+import type { PetCostumeSettings } from "../ws/localBrain";
 
 export const DEFAULT_PET_CANVAS_WIDTH = 192;
 export const DEFAULT_PET_CANVAS_HEIGHT = 176;
@@ -1154,7 +1157,10 @@ function drawPetFrame(
     dragPose: DragPose;
     costume?: PetCostumeSettings;
     costumeMode: CostumeRenderMode;
-    showLadyPawCuffs: boolean;
+    isVerticalPeek?: boolean;
+    isStudying?: boolean;
+    isDrinking?: boolean;
+    isPawTucked?: boolean;
     isWalking: boolean;
     isRunning?: boolean;
     facingDir: -1 | 1;
@@ -1490,8 +1496,13 @@ function drawPetFrame(
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
 
+    let accessoryDrawY = drawY;
+    let activeHeadSocket: HeadSocketTransform | null = null;
+    let activePerchTailSocket: PerchTailSocketTransform | null = null;
+
     if (options.walkRig && walkRigPose) {
       const walkDrawY = drawY - spriteSize * 0.055;
+      accessoryDrawY = walkDrawY;
       const legSpec = WALK_RIG_SOCKETS.legs;
       const tailSpec = WALK_RIG_SOCKETS.tailRoot;
       const frontLegH = spriteSize * legSpec.frontHeightScale;
@@ -1805,6 +1816,11 @@ function drawPetFrame(
         const tailPivotX = drawX + spriteSize * 0.87;
         const tailPivotY = drawY + spriteSize * 0.7;
         const swishRad = perchTailWave * 0.36;
+        activePerchTailSocket = {
+          pivotX: tailPivotX,
+          pivotY: tailPivotY,
+          rotateRad: swishRad,
+        };
         ctx.save();
         ctx.translate(tailPivotX, tailPivotY);
         ctx.rotate(swishRad);
@@ -1882,6 +1898,12 @@ function drawPetFrame(
           -0.075,
           0.075,
         );
+        activeHeadSocket = {
+          pivotX,
+          pivotY,
+          offsetY: headDy + chinDy,
+          rotateRad: totalHeadRot,
+        };
 
         // Pass 1: Planted torso & collar extending generously above neckSplitY so no seam can ever open
         ctx.save();
@@ -2106,21 +2128,23 @@ function drawPetFrame(
       sprite &&
       !(sprite instanceof HTMLImageElement && (!sprite.complete || sprite.naturalWidth <= 0))
     ) {
-      // Gently swing only the tiny circular bell/collar-bow medallion around its top attachment ring
       const bellR = spriteSize * 0.048;
-      ctx.save();
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      ctx.translate(bellX, bellY - bellR * 0.6);
-      ctx.rotate(bellRingWave * 0.28);
-      ctx.translate(-bellX, -(bellY - bellR * 0.6));
-      ctx.beginPath();
-      ctx.arc(bellX, bellY, bellR, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
-      ctx.restore();
+      if (!hasNeckwear) {
+        // Gently swing only the tiny circular bell medallion when the classic collar is uncovered
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.translate(bellX, bellY - bellR * 0.6);
+        ctx.rotate(bellRingWave * 0.28);
+        ctx.translate(-bellX, -(bellY - bellR * 0.6));
+        ctx.beginPath();
+        ctx.arc(bellX, bellY, bellR, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(sprite, drawX, drawY, spriteSize, spriteSize);
+        ctx.restore();
+      }
 
-      // Delicate antique-gold jingle ring arcs flanking the bell
+      // Delicate antique-gold jingle ring arcs flanking the bell / collar brooch
       ctx.save();
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
@@ -2269,6 +2293,28 @@ function drawPetFrame(
         ctx.restore();
       }
     }
+
+    // Layer 6b-2.5: Paper-doll Rig socket-anchored costume overlays (hats, monocle, coat/capelet, cuffs, tail ring)
+    const paperDollPose: PaperDollPoseMode =
+      options.costumeMode === "sitting" && options.isSleepCrouch
+        ? "crouch"
+        : options.costumeMode === "edge_peek" && options.isVerticalPeek
+          ? "vertical_peek"
+          : options.costumeMode;
+    drawPaperDollCostume(ctx, {
+      costume: options.costume,
+      poseMode: paperDollPose,
+      drawX,
+      drawY: accessoryDrawY,
+      spriteSize,
+      breathWave: body.breathWave,
+      pawTuckEnv,
+      headSocket: activeHeadSocket,
+      perchTailSocket: activePerchTailSocket,
+      isStudying: options.isStudying,
+      isDrinking: options.isDrinking,
+      isPawTucked: options.isPawTucked,
+    });
 
     // Layer 6b-3: Animated whisker twitch ("胡子动") in both sitting & perched poses
     if (options.costumeMode === "sitting" || options.costumeMode === "perch") {
@@ -3487,15 +3533,7 @@ export function PetCanvas({
         opts.isDragging && frame.emotion !== "dizzy"
           ? "surprised"
           : frame.emotion;
-      const costumePreset = resolveCostumePreset(opts.costume);
-      const activeNativeOutfit: NativeOutfitId =
-        costumePreset === "nova_gentleman" || costumePreset === "nova_lady"
-          ? costumePreset
-          : "classic";
-      // Only draw floating standalone layers for custom mix-and-match;
-      // NOVA Gentleman & NOVA Lady presets render 100% natively-worn sprites!
-      const overlayCostume =
-        costumePreset === "custom" ? opts.costume : undefined;
+      syncPaperDollAccessoryCache(opts.costume);
 
       const isBottomEdgePeek = !opts.isDragging && opts.edgePeek?.side === "bottom";
       const isTopEdgePeek = !opts.isDragging && opts.edgePeek?.side === "top";
@@ -3513,8 +3551,7 @@ export function PetCanvas({
         (opts.dndMode ||
           (effectiveEmotion === "sleepy" && opts.sleepStage === "deep"));
 
-      const isClassicPerchPawTuck =
-        activeNativeOutfit === "classic" && pawShakeRef.current > 0.08;
+      const isPerchPawTuck = pawShakeRef.current > 0.08;
       const perchOrPeekClosedEyes =
         isBlinking ||
         winkRef.current.remainingSec > 0 ||
@@ -3525,21 +3562,20 @@ export function PetCanvas({
         : isSideEdgePeek && opts.edgePeek
           ? getCowCatPeekSprite(
               opts.edgePeek.pose,
-              activeNativeOutfit,
               perchOrPeekClosedEyes,
             )
           : isBottomEdgePeek && !isPerchDndSleep
-            ? (isClassicPerchPawTuck
+            ? (isPerchPawTuck
                 ? getCowCatMicroPoseSprite("perch_paws_tuck")
                 : null) ??
-              getCowCatPerchSprite(activeNativeOutfit, perchOrPeekClosedEyes)
+              getCowCatPerchSprite(perchOrPeekClosedEyes)
             : null;
       const dragSprite = opts.isDragging
-        ? getCowCatDragSprite(opts.dragPose, activeNativeOutfit)
+        ? getCowCatDragSprite(opts.dragPose)
         : null;
       const walkRig =
         !opts.isDragging && !peekSprite && !isPerchDndSleep && opts.isWalking
-          ? getCowCatWalkRigSprites(activeNativeOutfit)
+          ? getCowCatWalkRigSprites()
           : null;
       const lidP = drowsyEyelidProgressRef.current;
       const inSleepChoreography = opts.sleepPhase !== "none";
@@ -3584,7 +3620,6 @@ export function PetCanvas({
         !isPerchDndSleep &&
         !isBottomEdgePeek &&
         !opts.isPerched &&
-        activeNativeOutfit === "classic" &&
         opts.sleepPhase === "closing_eyes" &&
         lidP >= 0.34 &&
         lidP < 0.72
@@ -3609,10 +3644,10 @@ export function PetCanvas({
         !peekSprite &&
         opts.isPerched &&
         !opts.isDragging
-          ? (isClassicPerchPawTuck
+          ? (isPerchPawTuck
               ? getCowCatMicroPoseSprite("perch_paws_tuck")
               : null) ??
-            getCowCatPerchSprite(activeNativeOutfit, perchOrPeekClosedEyes)
+            getCowCatPerchSprite(perchOrPeekClosedEyes)
           : null;
       const studySprite =
         !opts.isWalking &&
@@ -3642,8 +3677,7 @@ export function PetCanvas({
         !drinkSprite &&
         !sleepTransitionSprite &&
         !deepSleepSprite &&
-        !perchSprite &&
-        activeNativeOutfit === "classic"
+        !perchSprite
           ? tailThumpRef.current > 0.02 ||
             grumpyPoutRef.current > 0.02 ||
             Boolean(opts.isSulking)
@@ -3681,7 +3715,7 @@ export function PetCanvas({
         deepSleepSprite ??
         perchSprite ??
         microPoseSprite ??
-        getCowCatSprite(spriteEmotion, forceClosedBlink, activeNativeOutfit);
+        getCowCatSprite(spriteEmotion, forceClosedBlink);
 
       const costumeMode: CostumeRenderMode =
         usingDeepSleepSprite || wakeStretchSprite !== null
@@ -3900,11 +3934,11 @@ export function PetCanvas({
         costumeMode === "sitting" &&
         (drowsyEyelidProgressRef.current > 0.02 || winkRef.current.remainingSec > 0);
       const paintedBlinkSprite = needEyeSprites
-        ? getCowCatSprite("idle", true, activeNativeOutfit)
+        ? getCowCatSprite("idle", true)
         : null;
       const paintedSleepySprite =
         needEyeSprites && drowsyEyelidProgressRef.current > 0.02
-          ? getCowCatSprite("sleepy", false, activeNativeOutfit)
+          ? getCowCatSprite("sleepy", false)
           : null;
 
       // Silent dream micro-twitch & cute dream bubble every 12-20s while deeply asleep
@@ -3940,11 +3974,12 @@ export function PetCanvas({
         isStreaming: opts.isStreaming,
         isDragging: opts.isDragging,
         dragPose: opts.dragPose,
-        costume: overlayCostume,
+        costume: opts.costume,
         costumeMode,
-        showLadyPawCuffs:
-          activeNativeOutfit === "nova_lady" ||
-          opts.costume?.pawwear === "lady_cuffs",
+        isVerticalPeek: isVerticalEdgePeek,
+        isStudying: usingStudySprite,
+        isDrinking: usingDrinkSprite,
+        isPawTucked: pawShakeRef.current > 0.08,
         isWalking: opts.isWalking && !usingPeekSprite,
         isRunning: Boolean(opts.isRunning) && !usingPeekSprite,
         facingDir: effectiveFacingDir,
@@ -4019,7 +4054,7 @@ export function PetCanvas({
           usingSleepTransitionSprite ||
           usingDeepSleepSprite
             ? null
-            : getCowCatTailSprite(activeNativeOutfit),
+            : getCowCatTailSprite(opts.costume?.tailwear ?? "none"),
         walkRig,
         spriteBlendAlpha: blendProgress,
         ripples: ripplesRef.current,

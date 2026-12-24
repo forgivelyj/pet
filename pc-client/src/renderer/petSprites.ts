@@ -55,13 +55,13 @@ import peekTimidUrl from "../assets/pet/peek_timid.webp";
 import peekTimidBlinkUrl from "../assets/pet/peek_timid_blink.webp";
 import peekTopUrl from "../assets/pet/peek_top.webp";
 import peekTopBlinkUrl from "../assets/pet/peek_top_blink.webp";
-import { COW_CAT_TAIL_LADY_URL, NATIVE_OUTFIT_URLS } from "./outfitSprites";
+import tailLadyUrl from "../assets/pet/tail_lady.webp";
+import type { PetCostumeTailwear } from "../ws/localBrain";
 
 export type PetSpriteKey = Emotion | "blink";
 export type DeepSleepPose = "curl" | "loaf";
 export type DragPose = "scruff" | "flail" | "pout";
 export type PeekPose = "normal" | "timid";
-export type NativeOutfitId = "classic" | "nova_gentleman" | "nova_lady";
 
 export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
   idle: idleUrl,
@@ -76,7 +76,7 @@ export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
 };
 
 export const COW_CAT_TAIL_URL: string = tailUrl;
-export { COW_CAT_TAIL_LADY_URL, NATIVE_OUTFIT_URLS };
+export const COW_CAT_TAIL_LADY_URL: string = tailLadyUrl;
 export const COW_CAT_WALK_BODY_URL: string = walkBodyUrl;
 export const COW_CAT_WALK_TAIL_URL: string = walkTailUrl;
 
@@ -159,32 +159,21 @@ export const TAIL_CUT_POLYGON_NORM: ReadonlyArray<readonly [number, number]> = [
   [278 / 384, 294 / 384],
 ];
 
-type CacheBucket = NativeOutfitId | "shared";
-
-interface CachedImageEntry {
-  img: HTMLImageElement;
-  bucket: CacheBucket;
-}
-
-const imageCache = new Map<string, CachedImageEntry>();
+const imageCache = new Map<string, HTMLImageElement>();
 const bodyNoTailCache = new Map<string, HTMLCanvasElement>();
-let lastActiveOutfit: NativeOutfitId = "classic";
 
-function ensureLazyImg(
-  url: string,
-  bucket: CacheBucket = "shared",
-): HTMLImageElement | null {
+function ensureLazyImg(url: string): HTMLImageElement | null {
   if (typeof Image === "undefined") {
     return null;
   }
   const existing = imageCache.get(url);
   if (existing) {
-    return existing.img;
+    return existing;
   }
   const img = new Image();
   img.decoding = "async";
   img.src = url;
-  imageCache.set(url, { img, bucket });
+  imageCache.set(url, img);
   return img;
 }
 
@@ -195,64 +184,21 @@ function isSpriteReady(
 }
 
 /**
- * Drops references to decoded HTMLImageElements and offscreen tail-masked canvases
- * from previously worn outfits so the browser GC reclaims texture memory safely
- * without invalidating any canvas currently mid-crossfade in PetCanvas.
+ * Lightweight startup preloader: only fetches the canonical idle, blink,
+ * and tail sprites (3 tiny WebP files) on startup; all other poses and
+ * Paper-doll Rig accessories decode lazily on first use.
  */
-export function evictInactiveOutfits(activeOutfit: NativeOutfitId): void {
-  if (activeOutfit === lastActiveOutfit) {
-    return;
-  }
-  lastActiveOutfit = activeOutfit;
-
-  for (const [url, entry] of imageCache.entries()) {
-    if (entry.bucket !== "shared" && entry.bucket !== activeOutfit) {
-      imageCache.delete(url);
-    }
-  }
-
-  for (const key of bodyNoTailCache.keys()) {
-    if (!key.startsWith(`${activeOutfit}:`)) {
-      bodyNoTailCache.delete(key);
-    }
-  }
-}
-
-/**
- * Lightweight startup preloader: only fetches the active outfit's idle, blink,
- * and tail sprites (3 tiny WebP files) instead of eagerly decoding all 60 sprites.
- */
-export function preloadCowCatSprites(
-  activeOutfit: NativeOutfitId = "classic",
-): void {
+export function preloadCowCatSprites(): void {
   if (typeof Image === "undefined") {
     return;
   }
-  evictInactiveOutfits(activeOutfit);
-
-  if (activeOutfit === "classic" || !NATIVE_OUTFIT_URLS) {
-    ensureLazyImg(COW_CAT_SPRITE_URLS.idle, "classic");
-    ensureLazyImg(COW_CAT_SPRITE_URLS.blink, "classic");
-    ensureLazyImg(COW_CAT_TAIL_URL, "shared");
-  } else {
-    const spec = NATIVE_OUTFIT_URLS[activeOutfit];
-    ensureLazyImg(spec.expressions.idle, activeOutfit);
-    if (spec.expressions.blink) {
-      ensureLazyImg(spec.expressions.blink, activeOutfit);
-    }
-    ensureLazyImg(
-      activeOutfit === "nova_lady" && COW_CAT_TAIL_LADY_URL
-        ? COW_CAT_TAIL_LADY_URL
-        : COW_CAT_TAIL_URL,
-      activeOutfit === "nova_lady" && COW_CAT_TAIL_LADY_URL ? "nova_lady" : "shared",
-    );
-  }
+  ensureLazyImg(COW_CAT_SPRITE_URLS.idle);
+  ensureLazyImg(COW_CAT_SPRITE_URLS.blink);
+  ensureLazyImg(COW_CAT_TAIL_URL);
 }
 
-/** Returns the loaded articulated side-view walk rig layers (outfit-aware, lazy). */
-export function getCowCatWalkRigSprites(
-  outfit: NativeOutfitId = "classic",
-): {
+/** Returns the loaded articulated side-view walk rig layers (lazy). */
+export function getCowCatWalkRigSprites(): {
   body: HTMLImageElement;
   tail: HTMLImageElement;
   legFrontNear: HTMLImageElement;
@@ -261,18 +207,12 @@ export function getCowCatWalkRigSprites(
   legHindFar: HTMLImageElement;
   nearFrontOverBody: boolean;
 } | null {
-  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
-  evictInactiveOutfits(effectiveOutfit);
-  const bodyUrl =
-    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
-      ? COW_CAT_WALK_BODY_URL
-      : NATIVE_OUTFIT_URLS[effectiveOutfit].walkBody;
-  const bodyImg = ensureLazyImg(bodyUrl, effectiveOutfit);
-  const tailImg = ensureLazyImg(COW_CAT_WALK_TAIL_URL, "shared");
-  const legFrontNearImg = ensureLazyImg(walkLegFrontNearUrl, "shared");
-  const legFrontFarImg = ensureLazyImg(walkLegFrontFarUrl, "shared");
-  const legHindNearImg = ensureLazyImg(walkLegHindNearUrl, "shared");
-  const legHindFarImg = ensureLazyImg(walkLegHindFarUrl, "shared");
+  const bodyImg = ensureLazyImg(COW_CAT_WALK_BODY_URL);
+  const tailImg = ensureLazyImg(COW_CAT_WALK_TAIL_URL);
+  const legFrontNearImg = ensureLazyImg(walkLegFrontNearUrl);
+  const legFrontFarImg = ensureLazyImg(walkLegFrontFarUrl);
+  const legHindNearImg = ensureLazyImg(walkLegHindNearUrl);
+  const legHindFarImg = ensureLazyImg(walkLegHindFarUrl);
   if (
     isSpriteReady(bodyImg) &&
     isSpriteReady(tailImg) &&
@@ -288,32 +228,23 @@ export function getCowCatWalkRigSprites(
       legFrontFar: legFrontFarImg,
       legHindNear: legHindNearImg,
       legHindFar: legHindFarImg,
-      // Both Gentleman waistcoat & Lady emerald capelet drape over the front shoulder;
-      // Classic bare fur blends seamlessly on top of the dark flank
-      nearFrontOverBody: effectiveOutfit === "classic",
+      nearFrontOverBody: true,
     };
   }
   return null;
 }
 
-/** Returns the loaded window/taskbar-perching lounging sprite (outfit-aware, lazy). */
+/** Returns the loaded window/taskbar-perching lounging sprite (with hand-painted blink support). */
 export function getCowCatPerchSprite(
-  outfit: NativeOutfitId = "classic",
   isBlinking = false,
 ): HTMLImageElement | null {
-  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
-  evictInactiveOutfits(effectiveOutfit);
-  if ((effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS) && isBlinking) {
-    const blinkImg = ensureLazyImg(perchBlinkUrl, effectiveOutfit);
+  if (isBlinking) {
+    const blinkImg = ensureLazyImg(perchBlinkUrl);
     if (isSpriteReady(blinkImg)) {
       return blinkImg;
     }
   }
-  const url =
-    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
-      ? COW_CAT_PERCH_URL
-      : NATIVE_OUTFIT_URLS[effectiveOutfit].perch;
-  const img = ensureLazyImg(url, effectiveOutfit);
+  const img = ensureLazyImg(COW_CAT_PERCH_URL);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -321,7 +252,7 @@ export function getCowCatPerchSprite(
 export function getCowCatDeepSleepSprite(
   pose: DeepSleepPose,
 ): HTMLImageElement | null {
-  const img = ensureLazyImg(COW_CAT_DEEP_SLEEP_URLS[pose], "shared");
+  const img = ensureLazyImg(COW_CAT_DEEP_SLEEP_URLS[pose]);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -337,25 +268,25 @@ export function getCowCatSleepTransitionSprite(
         : kind === "settle"
           ? sleepSettleUrl
           : wakeStretchUrl;
-  const img = ensureLazyImg(url, "shared");
+  const img = ensureLazyImg(url);
   return isSpriteReady(img) ? img : null;
 }
 
 /** Returns the modular soft-feathered open-mouth yawn overlay sprite (fits sitting, crouch & perched poses). */
 export function getCowCatYawnMouthSprite(): HTMLImageElement | null {
-  const img = ensureLazyImg(yawnMouthUrl, "shared");
+  const img = ensureLazyImg(yawnMouthUrl);
   return isSpriteReady(img) ? img : null;
 }
 
 /** Returns the tail-free mildly grumpy sitting sprite for the double-tail-poke floor-thump reaction. */
 export function getCowCatGrumpySprite(): HTMLImageElement | null {
-  const img = ensureLazyImg(grumpyUrl, "shared");
+  const img = ensureLazyImg(grumpyUrl);
   return isSpriteReady(img) ? img : null;
 }
 
 /** Returns the glasses-wearing serious studying sprite with open book for Focus Study DND mode. */
 export function getCowCatStudySprite(): HTMLImageElement | null {
-  const img = ensureLazyImg(dndStudyUrl, "shared");
+  const img = ensureLazyImg(dndStudyUrl);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -363,11 +294,11 @@ export function getCowCatStudySprite(): HTMLImageElement | null {
 export function getCowCatDrinkSprite(
   phase: "rest" | "lap",
 ): HTMLImageElement | null {
-  const img = ensureLazyImg(phase === "lap" ? drinkLapUrl : drinkRestUrl, "shared");
+  const img = ensureLazyImg(phase === "lap" ? drinkLapUrl : drinkRestUrl);
   return isSpriteReady(img) ? img : null;
 }
 
-/** Returns the loaded hand-painted Classic micro-pose sprite (`"ears_back"`, `"paws_tuck"`, or `"perch_paws_tuck"`). */
+/** Returns the loaded hand-painted micro-pose sprite (`"ears_back"`, `"paws_tuck"`, or `"perch_paws_tuck"`). */
 export function getCowCatMicroPoseSprite(
   kind: "ears_back" | "paws_tuck" | "perch_paws_tuck",
 ): HTMLImageElement | null {
@@ -377,46 +308,30 @@ export function getCowCatMicroPoseSprite(
       : kind === "perch_paws_tuck"
         ? perchPawsTuckUrl
         : pawsTuckUrl;
-  const img = ensureLazyImg(url, "shared");
+  const img = ensureLazyImg(url);
   return isSpriteReady(img) ? img : null;
 }
 
 /** Returns the loaded context-aware drag pose sprite (`scruff`, `flail`, or `pout`, lazy). */
-export function getCowCatDragSprite(
-  pose: DragPose,
-  outfit: NativeOutfitId = "classic",
-): HTMLImageElement | null {
-  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
-  evictInactiveOutfits(effectiveOutfit);
-  const url =
-    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
-      ? COW_CAT_DRAG_URLS[pose]
-      : NATIVE_OUTFIT_URLS[effectiveOutfit].drag[pose];
-  const img = ensureLazyImg(url, effectiveOutfit);
+export function getCowCatDragSprite(pose: DragPose): HTMLImageElement | null {
+  const img = ensureLazyImg(COW_CAT_DRAG_URLS[pose]);
   return isSpriteReady(img) ? img : null;
 }
 
-/** Returns the loaded screen/window edge peeking pose sprite (`normal` or `timid`, lazy). */
+/** Returns the loaded screen/window edge peeking pose sprite (`normal` or `timid`, with blink support). */
 export function getCowCatPeekSprite(
   pose: PeekPose,
-  outfit: NativeOutfitId = "classic",
   isBlinking = false,
 ): HTMLImageElement | null {
-  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
-  evictInactiveOutfits(effectiveOutfit);
-  if ((effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS) && isBlinking) {
+  if (isBlinking) {
     const blinkUrl =
       pose === "timid" ? peekTimidBlinkUrl : peekNormalBlinkUrl;
-    const blinkImg = ensureLazyImg(blinkUrl, effectiveOutfit);
+    const blinkImg = ensureLazyImg(blinkUrl);
     if (isSpriteReady(blinkImg)) {
       return blinkImg;
     }
   }
-  const url =
-    effectiveOutfit === "classic" || !NATIVE_OUTFIT_URLS
-      ? COW_CAT_PEEK_URLS[pose]
-      : NATIVE_OUTFIT_URLS[effectiveOutfit].peek[pose];
-  const img = ensureLazyImg(url, effectiveOutfit);
+  const img = ensureLazyImg(COW_CAT_PEEK_URLS[pose]);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -425,12 +340,12 @@ export function getCowCatTopPeekSprite(
   isBlinking = false,
 ): HTMLImageElement | null {
   if (isBlinking) {
-    const blinkImg = ensureLazyImg(peekTopBlinkUrl, "shared");
+    const blinkImg = ensureLazyImg(peekTopBlinkUrl);
     if (isSpriteReady(blinkImg)) {
       return blinkImg;
     }
   }
-  const img = ensureLazyImg(peekTopUrl, "shared");
+  const img = ensureLazyImg(peekTopUrl);
   return isSpriteReady(img) ? img : null;
 }
 
@@ -475,55 +390,35 @@ function buildMaskedBodyCanvas(
   }
 }
 
-/** Returns the loaded independent animated tail sprite (natively adorned for NOVA Lady, lazy). */
+/** Returns the loaded independent animated tail sprite (adorned with star-lace anklet when equipped). */
 export function getCowCatTailSprite(
-  outfit: NativeOutfitId = "classic",
+  tailwear: PetCostumeTailwear = "none",
 ): HTMLImageElement | null {
-  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
-  evictInactiveOutfits(effectiveOutfit);
-  if (effectiveOutfit === "nova_lady" && COW_CAT_TAIL_LADY_URL) {
-    const ladyTail = ensureLazyImg(COW_CAT_TAIL_LADY_URL, "nova_lady");
+  if (tailwear === "lady_star_lace") {
+    const ladyTail = ensureLazyImg(COW_CAT_TAIL_LADY_URL);
     if (isSpriteReady(ladyTail)) {
       return ladyTail;
     }
   }
-  const baseTail = ensureLazyImg(COW_CAT_TAIL_URL, "shared");
+  const baseTail = ensureLazyImg(COW_CAT_TAIL_URL);
   return isSpriteReady(baseTail) ? baseTail : null;
 }
 
 /**
- * Returns the loaded tail-masked sitting sprite for the requested emotion, blink state,
- * and active outfit (`classic`, `nova_gentleman`, or `nova_lady`), loading lazily on demand.
+ * Returns the loaded tail-masked canonical sitting sprite for the requested emotion and blink state.
  */
 export function getCowCatSprite(
   emotion: Emotion,
   isBlinking = false,
-  outfit: NativeOutfitId = "classic",
 ): CanvasImageSource | null {
-  const effectiveOutfit: NativeOutfitId = NATIVE_OUTFIT_URLS ? outfit : "classic";
-  evictInactiveOutfits(effectiveOutfit);
   const key: PetSpriteKey =
     isBlinking && (emotion === "idle" || emotion === "sleepy") ? "blink" : emotion;
 
-  if (effectiveOutfit !== "classic" && NATIVE_OUTFIT_URLS) {
-    const spec = NATIVE_OUTFIT_URLS[effectiveOutfit];
-    const targetUrl = spec.expressions[key] ?? spec.expressions.idle;
-    const nativeExpr = ensureLazyImg(targetUrl, effectiveOutfit);
-    if (isSpriteReady(nativeExpr)) {
-      return buildMaskedBodyCanvas(`${effectiveOutfit}:${key}`, nativeExpr);
-    }
-    const nativeIdle = ensureLazyImg(spec.expressions.idle, effectiveOutfit);
-    if (isSpriteReady(nativeIdle)) {
-      return buildMaskedBodyCanvas(`${effectiveOutfit}:idle`, nativeIdle);
-    }
-    return null;
-  }
-
-  const candidate = ensureLazyImg(COW_CAT_SPRITE_URLS[key], "classic");
+  const candidate = ensureLazyImg(COW_CAT_SPRITE_URLS[key]);
   if (isSpriteReady(candidate)) {
     return buildMaskedBodyCanvas(`classic:${key}`, candidate);
   }
-  const fallback = ensureLazyImg(COW_CAT_SPRITE_URLS.idle, "classic");
+  const fallback = ensureLazyImg(COW_CAT_SPRITE_URLS.idle);
   return isSpriteReady(fallback)
     ? buildMaskedBodyCanvas("classic:idle", fallback)
     : null;
