@@ -43,6 +43,7 @@ import {
   getCowCatYawnMouthSprite,
   getCowCatGrumpySprite,
   getCowCatStudySprite,
+  getCowCatDrinkSprite,
   getCowCatSleepTransitionSprite,
   getCowCatSprite,
   getCowCatTailSprite,
@@ -148,6 +149,8 @@ export interface PetCanvasProps {
   isFocusStudy?: boolean;
   /** Monotonic counter incremented on 30-min silent study milestones to float subtle golden sparkles. */
   studyMilestoneTriggerKey?: number;
+  /** True while the cat is playing the periodic 2-frame goblet drinking-water idle animation. */
+  isDrinking?: boolean;
   /** Logical CSS width in pixels (defaults to 220). */
   width?: number;
   /** Logical CSS height in pixels (defaults to 200). */
@@ -450,10 +453,10 @@ export function hitTestPetCharacter(
         zone = "chin";
       } else if (ly >= g.unit * 0.24 && Math.abs(lx) <= g.unit * 0.125) {
         zone = "paws";
-      } else if (ly >= g.unit * 0.215 && Math.abs(lx) <= g.unit * 0.295) {
-        zone = "hind_paws";
-      } else if (lx * facingDir >= g.unit * 0.17 && ly >= g.unit * 0.05) {
+      } else if (lx * facingDir >= g.unit * 0.21 && ly >= g.unit * 0.02) {
         zone = "tail";
+      } else if (ly >= g.unit * 0.215 && Math.abs(lx) <= g.unit * 0.22) {
+        zone = "hind_paws";
       } else if (ly >= g.unit * 0.11) {
         zone = "belly";
       } else if (
@@ -2998,6 +3001,7 @@ export function PetCanvas({
   isSulking = false,
   isFocusStudy = false,
   studyMilestoneTriggerKey = 0,
+  isDrinking = false,
   width = DEFAULT_PET_CANVAS_WIDTH,
   height = DEFAULT_PET_CANVAS_HEIGHT,
   className,
@@ -3042,6 +3046,7 @@ export function PetCanvas({
     isFishTeaseMode,
     isSulking,
     isFocusStudy,
+    isDrinking,
   });
   renderOptsRef.current = {
     dndMode,
@@ -3066,6 +3071,7 @@ export function PetCanvas({
     isFishTeaseMode,
     isSulking,
     isFocusStudy,
+    isDrinking,
   };
 
   const sizeRef = useRef({ width, height });
@@ -3224,6 +3230,16 @@ export function PetCanvas({
     }
   }, [studyMilestoneTriggerKey, height, spawnParticles, width]);
 
+  // Spawn gentle water-drop sparkles when the cat starts drinking from its goblet
+  useEffect(() => {
+    if (isDrinking) {
+      spawnParticles(width * 0.5, height * 0.44, [
+        { symbol: "💧", color: "#7dd3fc", size: 14 },
+        { symbol: "✦", color: "#f3d580", size: 12 },
+      ]);
+    }
+  }, [isDrinking, height, spawnParticles, width]);
+
   // Ensure click-through state resets cleanly on unmount
   useEffect(() => {
     return () => {
@@ -3294,6 +3310,7 @@ export function PetCanvas({
         optsPeek.isDragging ||
         optsPeek.isStreaming ||
         optsPeek.isFishTeaseMode ||
+        optsPeek.isDrinking ||
         hoverRef.current ||
         particlesRef.current.length > 0 ||
         ripplesRef.current.length > 0 ||
@@ -3545,7 +3562,12 @@ export function PetCanvas({
         !isBottomEdgePeek &&
         !opts.isPerched &&
         (opts.sleepPhase === "settling" ||
-          (isAwakeDesktopIdle && opts.idlePosture === "crouch"))
+          (isAwakeDesktopIdle &&
+            opts.idlePosture === "crouch" &&
+            !opts.isSulking &&
+            !opts.isDrinking &&
+            tailThumpRef.current <= 0.02 &&
+            grumpyPoutRef.current <= 0.02))
           ? getCowCatSleepTransitionSprite("crouch")
           : null;
       const wakeStretchSprite =
@@ -3599,11 +3621,25 @@ export function PetCanvas({
         opts.isFocusStudy
           ? getCowCatStudySprite()
           : null;
+      const drinkPhase: "rest" | "lap" =
+        Math.floor((nowMs % 720) / 360) === 1 ? "lap" : "rest";
+      const drinkSprite =
+        !opts.isWalking &&
+        !opts.isDragging &&
+        !peekSprite &&
+        !studySprite &&
+        !sleepTransitionSprite &&
+        !deepSleepSprite &&
+        !perchSprite &&
+        opts.isDrinking
+          ? getCowCatDrinkSprite(drinkPhase)
+          : null;
       const microPoseSprite =
         !opts.isWalking &&
         !opts.isDragging &&
         !peekSprite &&
         !studySprite &&
+        !drinkSprite &&
         !sleepTransitionSprite &&
         !deepSleepSprite &&
         !perchSprite &&
@@ -3623,6 +3659,7 @@ export function PetCanvas({
       const usingWalkVisual = walkRig !== null;
       const usingPerchSprite = perchSprite !== null;
       const usingStudySprite = studySprite !== null;
+      const usingDrinkSprite = drinkSprite !== null;
       const usingSleepTransitionSprite = sleepTransitionSprite !== null;
       const usingDeepSleepSprite = deepSleepSprite !== null;
       const usingMicroPoseSprite = microPoseSprite !== null;
@@ -3639,6 +3676,7 @@ export function PetCanvas({
         dragSprite ??
         peekSprite ??
         studySprite ??
+        drinkSprite ??
         sleepTransitionSprite ??
         deepSleepSprite ??
         perchSprite ??
@@ -3833,7 +3871,7 @@ export function PetCanvas({
       }
       if (opts.sleepPhase === "closing_eyes") {
         drowsyEyelidProgressRef.current = clamp(
-          drowsyEyelidProgressRef.current + dtSec / 1.65,
+          drowsyEyelidProgressRef.current + dtSec / 1.85,
           0,
           1,
         );
@@ -3911,7 +3949,8 @@ export function PetCanvas({
         isRunning: Boolean(opts.isRunning) && !usingPeekSprite,
         facingDir: effectiveFacingDir,
         walkPhaseRad: smoothWalkPhaseRad,
-        idleTiltRad: usingStudySprite ? 0 : idleTiltRad + drowsyNodRad,
+        idleTiltRad:
+          usingStudySprite || usingDrinkSprite ? 0 : idleTiltRad + drowsyNodRad,
         earFlutterSec: earFlutterRef.current,
         tailFlickSec: tailFlickRef.current,
         tailThumpSec: tailThumpRef.current,
@@ -3929,7 +3968,7 @@ export function PetCanvas({
         drowsyEyelidProgress: drowsyEyelidProgressRef.current,
         isClosingEyes: opts.sleepPhase === "closing_eyes",
         inSleepTransition: inSleepChoreography,
-        isBlinking: isBlinking && !usingStudySprite,
+        isBlinking: isBlinking && !usingStudySprite && !usingDrinkSprite,
         undressShimmerSec: undressShimmerRef.current,
         wakeStretchSec: wakeStretchRef.current,
         settleProgress,
@@ -3942,17 +3981,21 @@ export function PetCanvas({
         isYawning:
           opts.isYawning &&
           !usingStudySprite &&
+          !usingDrinkSprite &&
           !usingDeepSleepSprite &&
           !usingDragSprite &&
           !usingWalkVisual,
         isRestingEyes:
           opts.isRestingEyes &&
           !usingStudySprite &&
+          !usingDrinkSprite &&
           !usingDeepSleepSprite &&
           !usingDragSprite &&
           !usingWalkVisual,
         yawnMouthSprite:
-          opts.isYawning && !usingStudySprite ? getCowCatYawnMouthSprite() : null,
+          opts.isYawning && !usingStudySprite && !usingDrinkSprite
+            ? getCowCatYawnMouthSprite()
+            : null,
         dreamTwitchSec,
         dreamBubble: dreamBubble
           ? {
@@ -3972,6 +4015,7 @@ export function PetCanvas({
           usingWalkVisual ||
           usingPerchSprite ||
           usingStudySprite ||
+          usingDrinkSprite ||
           usingSleepTransitionSprite ||
           usingDeepSleepSprite
             ? null

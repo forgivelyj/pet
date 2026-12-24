@@ -38,6 +38,8 @@ import sleepYawnUrl from "../assets/pet/sleep_yawn.webp";
 import yawnMouthUrl from "../assets/pet/yawn_mouth.webp";
 import grumpyUrl from "../assets/pet/grumpy.webp";
 import dndStudyUrl from "../assets/pet/dnd_study.webp";
+import drinkRestUrl from "../assets/pet/drink_rest.webp";
+import drinkLapUrl from "../assets/pet/drink_lap.webp";
 import sleepCrouchUrl from "../assets/pet/sleep_crouch.webp";
 import sleepSettleUrl from "../assets/pet/sleep_settle.webp";
 import wakeStretchUrl from "../assets/pet/wake_stretch.webp";
@@ -354,6 +356,14 @@ export function getCowCatGrumpySprite(): HTMLImageElement | null {
 /** Returns the glasses-wearing serious studying sprite with open book for Focus Study DND mode. */
 export function getCowCatStudySprite(): HTMLImageElement | null {
   const img = ensureLazyImg(dndStudyUrl, "shared");
+  return isSpriteReady(img) ? img : null;
+}
+
+/** Returns the 2-frame front-facing goblet drinking sprite ("rest" or "lap"). */
+export function getCowCatDrinkSprite(
+  phase: "rest" | "lap",
+): HTMLImageElement | null {
+  const img = ensureLazyImg(phase === "lap" ? drinkLapUrl : drinkRestUrl, "shared");
   return isSpriteReady(img) ? img : null;
 }
 

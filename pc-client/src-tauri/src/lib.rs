@@ -1092,10 +1092,19 @@ fn try_snap_perch_to_nearby_window(
     let work_area = monitor.work_area();
     let work_top = work_area.position.y;
     let work_bottom = work_area.position.y + work_area.size.height as i32;
+    let mon_left = mon_pos.x;
+    let mon_right = mon_pos.x + mon_size.width as i32;
     let cat_left_px = (cat_box.left * scale).round() as i32;
     let cat_w_px = (cat_box.width * scale).round().max(40.0) as i32;
     let cat_top_px = (cat_box.top * scale).round() as i32;
     let cat_h_px = (cat_box.height * scale).round().max(40.0) as i32;
+    let corner_pad_px = (12.0 * scale).round() as i32;
+    let safe_min_x = mon_left - cat_left_px + corner_pad_px;
+    let safe_max_x = (mon_right - (cat_left_px + cat_w_px) - corner_pad_px).max(safe_min_x);
+    let safe_x = pos.x.clamp(safe_min_x, safe_max_x);
+    let safe_min_y = work_top - cat_top_px + corner_pad_px;
+    let safe_max_y = (work_bottom - (cat_top_px + cat_h_px) - corner_pad_px).max(safe_min_y);
+    let safe_y = pos.y.clamp(safe_min_y, safe_max_y);
     let top_snap_px = (26.0 * scale).round() as i32;
     if pos.y <= work_top + top_snap_px {
         // Align the clinging top paws of peek_top.webp (y=0 inside the cat sprite) flush with work_top
@@ -1104,7 +1113,7 @@ fn try_snap_perch_to_nearby_window(
         let target = window_perch::PerchTarget {
             window_id: TASKBAR_PERCH_WINDOW_ID,
             window_title: "顶屏边".to_string(),
-            perch_x: pos.x,
+            perch_x: safe_x,
             perch_y: top_y,
             offset_x: 0,
         };
@@ -1132,7 +1141,7 @@ fn try_snap_perch_to_nearby_window(
         let target = window_perch::PerchTarget {
             window_id: TASKBAR_PERCH_WINDOW_ID,
             window_title: "底边探头".to_string(),
-            perch_x: pos.x,
+            perch_x: safe_x,
             perch_y: peek_y,
             offset_x: 0,
         };
@@ -1157,7 +1166,7 @@ fn try_snap_perch_to_nearby_window(
         let target = window_perch::PerchTarget {
             window_id: TASKBAR_PERCH_WINDOW_ID,
             window_title: "屏幕底部".to_string(),
-            perch_x: pos.x,
+            perch_x: safe_x,
             perch_y,
             offset_x: 0,
         };
@@ -1177,8 +1186,6 @@ fn try_snap_perch_to_nearby_window(
     }
 
     // Priority 2: Left or right screen edge -> side-edge peeking
-    let mon_left = mon_pos.x;
-    let mon_right = mon_pos.x + mon_size.width as i32;
     let cat_screen_left = pos.x + cat_left_px;
     let cat_screen_right = cat_screen_left + cat_w_px;
     let side_edge: Option<&str> = if (cat_screen_left - mon_left).abs() <= edge_snap_px
@@ -1210,7 +1217,7 @@ fn try_snap_perch_to_nearby_window(
                 "右屏边".to_string()
             },
             perch_x: tucked_x,
-            perch_y: pos.y,
+            perch_y: safe_y,
             offset_x: 0,
         };
         interaction.set_roam_vx(0.0);

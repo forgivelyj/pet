@@ -958,8 +958,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
      User Interaction & Hardware Simulator Handlers
      ------------------------------------------------------------------------ */
 
+  const [isDrinking, setIsDrinking] = useState(false);
   const [interactionTick, setInteractionTick] = useState(0);
   const markUserInteraction = useCallback(() => {
+    setIsDrinking(false);
     setInteractionTick((n) => n + 1);
   }, []);
 
@@ -1258,11 +1260,12 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
               return;
             }
             void tauriBridge.moveToScreenEdge(resolvedSide, 0.04, 340);
+            const peekHoldMs = Math.round(10000 + Math.random() * 20000);
             const tReturn = window.setTimeout(() => {
               if (edgePeekRef.current) {
                 returnFromEdgePeek(false);
               }
-            }, 3800);
+            }, peekHoldMs);
             edgePeekTimersRef.current.push(tReturn);
           }, sprintMs + 780 + 440 + 380);
           edgePeekTimersRef.current.push(tFullPeek);
@@ -1375,10 +1378,22 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
 
   const handleDragStart = useCallback(
     (grabZone?: PetBodyZone | null) => {
-      exitDndIfActive();
+      if (!isFocusStudyRef.current) {
+        exitDndIfActive();
+      }
       clearSulk();
       markUserInteraction();
       setContextMenu(null);
+      if (isFocusStudyRef.current) {
+        if (edgePeekRef.current) {
+          clearEdgePeekTimers();
+          setEdgePeek(null);
+        }
+        setIsDraggingPet(true);
+        emitPlayfulReaction("idle", "none", "挪个角落继续安静陪你专注 📖");
+        void tauriBridge.startWindowDrag();
+        return;
+      }
       const isScruffContext =
         roamStateRef.current.mode === "walking" ||
         Date.now() - lastWalkedAtMsRef.current < 2500 ||
@@ -1796,7 +1811,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       emitPlayfulReaction("happy", "wiggle", "好吧好吧，手法还算不错，原谅你啦喵 ♥");
       return;
     }
-    emitPlayfulReaction("shy", "wiggle", "呼噜呼噜~ 铲屎官手法真好喵 ♥");
+    emitPlayfulReaction("happy", "wiggle", "呼噜呼噜~ 铲屎官手法真好喵 ♥");
   }, [clearSulk, emitPlayfulReaction, exitDndIfActive, markUserInteraction]);
 
   const fishFeedStreakRef = useRef<{ count: number; lastMs: number }>({
@@ -2572,7 +2587,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         setSleepPhase("none");
         setDeepSleepPose(selectDeepSleepPose());
         setSleepStage("deep");
-      }, 850);
+      }, 2000);
       sleepSeqTimersRef.current.push(tDeep);
     }
   }, [
@@ -2808,6 +2823,14 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           if (disposed || !payload) {
             return;
           }
+          if (isFocusStudyRef.current) {
+            setIsPerchedOnWindow(false);
+            setShowEdgeDndPrompt(false);
+            if (payload.perched) {
+              void tauriBridge.detachWindowPerch();
+            }
+            return;
+          }
           const perched = Boolean(payload.perched);
           setIsPerchedOnWindow(perched);
           if (!perched) {
@@ -2838,6 +2861,11 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         PET_PLATFORM_EVENTS.SCREEN_EDGE_DOCKED,
         (payload) => {
           if (disposed || !payload) {
+            return;
+          }
+          if (isFocusStudyRef.current) {
+            setEdgePeek(null);
+            setShowEdgeDndPrompt(false);
             return;
           }
           clearEdgePeekTimers();
@@ -2902,6 +2930,76 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     walkPhaseRad: 0,
     previewOffsetX: 0,
   });
+
+  // Periodic ~15-min goblet drinking-water idle behavior (only in non-DND awake desktop mode)
+  useEffect(() => {
+    const canDrinkNow =
+      !petState.dnd_mode &&
+      !isFocusStudy &&
+      sleepStage === "awake" &&
+      sleepPhase === "none" &&
+      !isPerchedOnWindow &&
+      edgePeek === null &&
+      !isDraggingPet &&
+      !isFishTeaseMode &&
+      !roamUi.isWalking &&
+      !isSulking &&
+      !intentState.isStreaming;
+    if (!canDrinkNow) {
+      setIsDrinking(false);
+      return;
+    }
+
+    const drinkLines = [
+      "咕咚咕咚~ 喝口水润润喉，你也别忘了喝水哦 💧",
+      "本喵先干为敬！记得一起补充水分呀 💧",
+      "用专属高脚杯喝水才够优雅喵~ 咕咚咕咚 ✨",
+      "忙归忙，喝口水歇一歇再继续吧 💧",
+    ];
+    let cancelled = false;
+    let startTimer: number | null = null;
+    let stopTimer: number | null = null;
+
+    const scheduleDrink = () => {
+      const waitMs = Math.round((13 + Math.random() * 4) * 60 * 1000); // ~13-17 min (~15 min avg)
+      startTimer = window.setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        setIdlePosture("sit");
+        setIsDrinking(true);
+        const line = drinkLines[Math.floor(Math.random() * drinkLines.length)];
+        emitPlayfulReaction("idle", "none", line);
+        stopTimer = window.setTimeout(() => {
+          if (cancelled) {
+            return;
+          }
+          setIsDrinking(false);
+          scheduleDrink();
+        }, 4600);
+      }, waitMs);
+    };
+
+    scheduleDrink();
+    return () => {
+      cancelled = true;
+      if (startTimer !== null) window.clearTimeout(startTimer);
+      if (stopTimer !== null) window.clearTimeout(stopTimer);
+    };
+  }, [
+    edgePeek,
+    emitPlayfulReaction,
+    intentState.isStreaming,
+    isDraggingPet,
+    isFishTeaseMode,
+    isFocusStudy,
+    isPerchedOnWindow,
+    isSulking,
+    petState.dnd_mode,
+    roamUi.isWalking,
+    sleepPhase,
+    sleepStage,
+  ]);
 
   // 6b-3. Relaxed awake idle behaviors:
   // - Desktop sitting/crouch: alternate sit <-> crouch every 60-90s with occasional modular yawn (~1.85s)
@@ -3091,9 +3189,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
                   ? "走到屏边啦…悄悄瞄一眼你在干嘛喵？"
                   : "散步到屏边，探个头陪你呀喵~",
               );
+              const strollPeekMs = Math.round(3000 + Math.random() * 12000);
               const autoReturn = window.setTimeout(() => {
                 returnFromEdgePeek(false);
-              }, 7000);
+              }, strollPeekMs);
               edgePeekTimersRef.current.push(autoReturn);
               return;
             }
@@ -3631,6 +3730,7 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
             isSulking={isSulking}
             isFocusStudy={isFocusStudy}
             studyMilestoneTriggerKey={studyMilestoneTriggerKey}
+            isDrinking={isDrinking}
             width={canvasWidth}
             height={canvasHeight}
             onPetHead={handlePetHead}
