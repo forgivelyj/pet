@@ -7,10 +7,15 @@ import {
 } from "../renderer/paperDollRig";
 import {
   COSTUME_PRESETS,
+  ENABLE_WARDROBE_OUTFITS,
   resolveCostumePreset,
 } from "../ws/localBrain";
 
 describe("Paper-doll Rig (底图 + 锚点挂件叠加)", () => {
+  it("keeps wardrobe hidden by default in pure base builds until VITE_ENABLE_OUTFITS=true", () => {
+    expect(ENABLE_WARDROBE_OUTFITS).toBe(false);
+  });
+
   it("resolves all built-in presets including Christmas Gala and custom mix-and-match", () => {
     expect(resolveCostumePreset(COSTUME_PRESETS.classic)).toBe("classic");
     expect(resolveCostumePreset(COSTUME_PRESETS.nova_gentleman)).toBe("nova_gentleman");

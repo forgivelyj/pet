@@ -55,7 +55,7 @@ import peekTimidUrl from "../assets/pet/peek_timid.webp";
 import peekTimidBlinkUrl from "../assets/pet/peek_timid_blink.webp";
 import peekTopUrl from "../assets/pet/peek_top.webp";
 import peekTopBlinkUrl from "../assets/pet/peek_top_blink.webp";
-import tailLadyUrl from "../assets/pet/tail_lady.webp";
+import { COW_CAT_TAIL_LADY_URL } from "./paperDollAssetUrls";
 import type { PetCostumeTailwear } from "../ws/localBrain";
 
 export type PetSpriteKey = Emotion | "blink";
@@ -76,7 +76,7 @@ export const COW_CAT_SPRITE_URLS: Record<PetSpriteKey, string> = {
 };
 
 export const COW_CAT_TAIL_URL: string = tailUrl;
-export const COW_CAT_TAIL_LADY_URL: string = tailLadyUrl;
+export { COW_CAT_TAIL_LADY_URL };
 export const COW_CAT_WALK_BODY_URL: string = walkBodyUrl;
 export const COW_CAT_WALK_TAIL_URL: string = walkTailUrl;
 
@@ -394,7 +394,7 @@ function buildMaskedBodyCanvas(
 export function getCowCatTailSprite(
   tailwear: PetCostumeTailwear = "none",
 ): HTMLImageElement | null {
-  if (tailwear === "lady_star_lace") {
+  if (tailwear === "lady_star_lace" && COW_CAT_TAIL_LADY_URL) {
     const ladyTail = ensureLazyImg(COW_CAT_TAIL_LADY_URL);
     if (isSpriteReady(ladyTail)) {
       return ladyTail;

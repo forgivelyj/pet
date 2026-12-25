@@ -59,6 +59,7 @@ import { QuickActionDock } from "./renderer/QuickActionDock";
 import { SpeechBubble, type SpeechBubbleAction } from "./renderer/SpeechBubble";
 import {
   COSTUME_PRESETS,
+  ENABLE_WARDROBE_OUTFITS,
   LocalPetBrain,
   loadPetAppSettings,
   normalizeCostumeSettings,
@@ -1675,7 +1676,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
           emitPlayfulReaction("idle", "none", "哼，摇铃铛也没用，本喵还在生闷气呢…");
           return;
         }
-        const equippedNeckwear = normalizeCostumeSettings(appSettings.costume).neckwear;
+        const equippedNeckwear = ENABLE_WARDROBE_OUTFITS
+          ? normalizeCostumeSettings(appSettings.costume).neckwear
+          : "none";
         const neckLine =
           equippedNeckwear === "gentleman_coat"
             ? isDoubleTap
@@ -2557,7 +2560,9 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
       }
 
       // Calm eye-close (850ms) -> directly into lying deep sleep (crisp & natural, no clunky multi-step transition)
-      const isDressed = resolveCostumePreset(appSettings.costume) !== "classic";
+      const isDressed =
+        ENABLE_WARDROBE_OUTFITS &&
+        resolveCostumePreset(appSettings.costume) !== "classic";
       setSleepStage("drowsy");
       setSleepPhase("closing_eyes");
       emitPlayfulReaction(
@@ -2728,7 +2733,10 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
         return;
       }
       setSleepPhase("undressing");
-      if (resolveCostumePreset(appSettings.costume) !== "classic") {
+      if (
+        ENABLE_WARDROBE_OUTFITS &&
+        resolveCostumePreset(appSettings.costume) !== "classic"
+      ) {
         emitPlayfulReaction(
           "sleepy",
           "wiggle",
@@ -3313,8 +3321,8 @@ function MainPetApp({ client: injectedClient, wsUrl }: AppProps): ReactElement {
     };
   }, []);
 
-  // Paper-doll Rig wardrobe ships natively with lightweight socket-anchored accessory layers
-  const ENABLE_WARDROBE_FOR_BASE_RELEASE = true;
+  // Pure cow-cat release hides outfits by default until all poses have matching assets (set VITE_ENABLE_OUTFITS=true to enable)
+  const ENABLE_WARDROBE_FOR_BASE_RELEASE = ENABLE_WARDROBE_OUTFITS;
   const activeCostumePreset = resolveCostumePreset(appSettings.costume);
 
   const handleSelectCostumePreset = useCallback(

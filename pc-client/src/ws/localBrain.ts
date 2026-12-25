@@ -159,6 +159,10 @@ export type PetCostumeEyewear = "none" | "monocle";
 export type PetCostumeNeckwear = "none" | "gentleman_coat" | "lady_capelet";
 export type PetCostumeTailwear = "none" | "lady_star_lace";
 export type PetCostumePawwear = "none" | "lady_cuffs";
+export const ENABLE_WARDROBE_OUTFITS: boolean =
+  (import.meta as { env?: Record<string, unknown> }).env?.VITE_ENABLE_OUTFITS ===
+  "true";
+
 export type PetCostumePreset =
   | "classic"
   | "nova_gentleman"

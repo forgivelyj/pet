@@ -17,6 +17,7 @@ import {
 } from "react";
 import {
   COSTUME_PRESETS,
+  ENABLE_WARDROBE_OUTFITS,
   normalizeCostumeSettings,
   resolveCostumePreset,
   resolveVoiceSettings,
@@ -113,8 +114,8 @@ const GESTURE_GUIDE: ReadonlyArray<{
   },
   {
     icon: "✦",
-    title: "换装衣橱、小鱼干与勿扰",
-    desc: "底栏衣橱支持一键切换原版/绅士/淑女/圣诞装扮，也可在本页按部位自由混搭挂件；支持投喂小鱼干、睡眠/学习勿扰，设置页底部或托盘可随时退出",
+    title: "对话、小鱼干、睡眠与退出",
+    desc: "底栏一键文字/语音对话、投喂小鱼干（哄猫+吃撑反应）与睡眠/工作学习勿扰；可在设置页底部或系统托盘右键随时退出桌宠",
   },
 ];
 
@@ -628,140 +629,142 @@ export function SettingsWindow({
 
         {activeTab === "guide" && (
           <div className="settings-section-stack">
-            <div className="settings-card" data-testid="settings-wardrobe-card">
-              <div className="settings-card__header">
-                <span className="settings-card__title">装扮衣橱（Paper-doll Rig 挂件混搭）</span>
-                <span className="settings-card__hint">
-                  当前方案：
-                  {resolveCostumePreset(costume) === "classic"
-                    ? "原版奶牛猫"
-                    : resolveCostumePreset(costume) === "nova_gentleman"
-                      ? "NOVA 绅士"
-                      : resolveCostumePreset(costume) === "nova_lady"
-                        ? "NOVA 淑女"
-                        : resolveCostumePreset(costume) === "christmas_gala"
-                          ? "圣诞盛装"
-                          : "自由混搭"}
-                </span>
+            {ENABLE_WARDROBE_OUTFITS && (
+              <div className="settings-card" data-testid="settings-wardrobe-card">
+                <div className="settings-card__header">
+                  <span className="settings-card__title">装扮衣橱（Paper-doll Rig 挂件混搭）</span>
+                  <span className="settings-card__hint">
+                    当前方案：
+                    {resolveCostumePreset(costume) === "classic"
+                      ? "原版奶牛猫"
+                      : resolveCostumePreset(costume) === "nova_gentleman"
+                        ? "NOVA 绅士"
+                        : resolveCostumePreset(costume) === "nova_lady"
+                          ? "NOVA 淑女"
+                          : resolveCostumePreset(costume) === "christmas_gala"
+                            ? "圣诞盛装"
+                            : "自由混搭"}
+                  </span>
+                </div>
+                <div className="settings-preset-row">
+                  {(
+                    [
+                      { id: "classic", label: "原版" },
+                      { id: "nova_gentleman", label: "绅士套装" },
+                      { id: "nova_lady", label: "淑女套装" },
+                      { id: "christmas_gala", label: "圣诞盛装" },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`settings-preset-btn${
+                        resolveCostumePreset(costume) === preset.id ? " is-active" : ""
+                      }`}
+                      onClick={() => setCostume({ ...COSTUME_PRESETS[preset.id] })}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                    gap: 10,
+                    marginTop: 10,
+                  }}
+                >
+                  <label className="settings-field">
+                    <span className="settings-field__label">头饰插槽</span>
+                    <select
+                      className="settings-input"
+                      value={costume.hat}
+                      onChange={(e) =>
+                        setCostume((prev) => ({
+                          ...prev,
+                          hat: e.target.value as PetCostumeHat,
+                        }))
+                      }
+                    >
+                      <option value="none">不佩戴</option>
+                      <option value="gentleman_red">绯红星芒高礼帽</option>
+                      <option value="lady_rose">松绿玫瑰羽毛帽</option>
+                    </select>
+                  </label>
+
+                  <label className="settings-field">
+                    <span className="settings-field__label">眼饰插槽</span>
+                    <select
+                      className="settings-input"
+                      value={costume.eyewear}
+                      onChange={(e) =>
+                        setCostume((prev) => ({
+                          ...prev,
+                          eyewear: e.target.value as PetCostumeEyewear,
+                        }))
+                      }
+                    >
+                      <option value="none">不佩戴</option>
+                      <option value="monocle">复古金链单片眼镜</option>
+                    </select>
+                  </label>
+
+                  <label className="settings-field">
+                    <span className="settings-field__label">颈肩礼服插槽</span>
+                    <select
+                      className="settings-input"
+                      value={costume.neckwear}
+                      onChange={(e) =>
+                        setCostume((prev) => ({
+                          ...prev,
+                          neckwear: e.target.value as PetCostumeNeckwear,
+                        }))
+                      }
+                    >
+                      <option value="none">原版红绳铃铛</option>
+                      <option value="gentleman_coat">绅士丝绒马甲礼服</option>
+                      <option value="lady_capelet">松绿珍珠蕾丝短披肩</option>
+                    </select>
+                  </label>
+
+                  <label className="settings-field">
+                    <span className="settings-field__label">前爪饰品插槽</span>
+                    <select
+                      className="settings-input"
+                      value={costume.pawwear}
+                      onChange={(e) =>
+                        setCostume((prev) => ({
+                          ...prev,
+                          pawwear: e.target.value as PetCostumePawwear,
+                        }))
+                      }
+                    >
+                      <option value="none">原版白手套肉垫</option>
+                      <option value="lady_cuffs">珍珠蕾丝荷叶腕套</option>
+                    </select>
+                  </label>
+
+                  <label className="settings-field">
+                    <span className="settings-field__label">尾饰插槽</span>
+                    <select
+                      className="settings-input"
+                      value={costume.tailwear}
+                      onChange={(e) =>
+                        setCostume((prev) => ({
+                          ...prev,
+                          tailwear: e.target.value as PetCostumeTailwear,
+                        }))
+                      }
+                    >
+                      <option value="none">不佩戴</option>
+                      <option value="lady_star_lace">蕾丝金环八芒星尾饰</option>
+                    </select>
+                  </label>
+                </div>
               </div>
-              <div className="settings-preset-row">
-                {(
-                  [
-                    { id: "classic", label: "原版" },
-                    { id: "nova_gentleman", label: "绅士套装" },
-                    { id: "nova_lady", label: "淑女套装" },
-                    { id: "christmas_gala", label: "圣诞盛装" },
-                  ] as const
-                ).map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`settings-preset-btn${
-                      resolveCostumePreset(costume) === preset.id ? " is-active" : ""
-                    }`}
-                    onClick={() => setCostume({ ...COSTUME_PRESETS[preset.id] })}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                  gap: 10,
-                  marginTop: 10,
-                }}
-              >
-                <label className="settings-field">
-                  <span className="settings-field__label">头饰插槽</span>
-                  <select
-                    className="settings-input"
-                    value={costume.hat}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        hat: e.target.value as PetCostumeHat,
-                      }))
-                    }
-                  >
-                    <option value="none">不佩戴</option>
-                    <option value="gentleman_red">绯红星芒高礼帽</option>
-                    <option value="lady_rose">松绿玫瑰羽毛帽</option>
-                  </select>
-                </label>
-
-                <label className="settings-field">
-                  <span className="settings-field__label">眼饰插槽</span>
-                  <select
-                    className="settings-input"
-                    value={costume.eyewear}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        eyewear: e.target.value as PetCostumeEyewear,
-                      }))
-                    }
-                  >
-                    <option value="none">不佩戴</option>
-                    <option value="monocle">复古金链单片眼镜</option>
-                  </select>
-                </label>
-
-                <label className="settings-field">
-                  <span className="settings-field__label">颈肩礼服插槽</span>
-                  <select
-                    className="settings-input"
-                    value={costume.neckwear}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        neckwear: e.target.value as PetCostumeNeckwear,
-                      }))
-                    }
-                  >
-                    <option value="none">原版红绳铃铛</option>
-                    <option value="gentleman_coat">绅士丝绒马甲礼服</option>
-                    <option value="lady_capelet">松绿珍珠蕾丝短披肩</option>
-                  </select>
-                </label>
-
-                <label className="settings-field">
-                  <span className="settings-field__label">前爪饰品插槽</span>
-                  <select
-                    className="settings-input"
-                    value={costume.pawwear}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        pawwear: e.target.value as PetCostumePawwear,
-                      }))
-                    }
-                  >
-                    <option value="none">原版白手套肉垫</option>
-                    <option value="lady_cuffs">珍珠蕾丝荷叶腕套</option>
-                  </select>
-                </label>
-
-                <label className="settings-field">
-                  <span className="settings-field__label">尾饰插槽</span>
-                  <select
-                    className="settings-input"
-                    value={costume.tailwear}
-                    onChange={(e) =>
-                      setCostume((prev) => ({
-                        ...prev,
-                        tailwear: e.target.value as PetCostumeTailwear,
-                      }))
-                    }
-                  >
-                    <option value="none">不佩戴</option>
-                    <option value="lady_star_lace">蕾丝金环八芒星尾饰</option>
-                  </select>
-                </label>
-              </div>
-            </div>
+            )}
 
             <div className="settings-card">
               <div className="settings-card__header">

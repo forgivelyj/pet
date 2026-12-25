@@ -10,14 +10,9 @@ import {
   normalizeCostumeSettings,
   type PetCostumeSettings,
 } from "../ws/localBrain";
+import { PAPER_DOLL_ASSET_URLS } from "./paperDollAssetUrls";
 
-import hatGentlemanRedUrl from "../assets/pet/hat_gentleman_red.webp";
-import hatLadyRoseUrl from "../assets/pet/hat_lady_rose.webp";
-import eyeMonocleUrl from "../assets/pet/eye_monocle.webp";
-import neckGentlemanCoatUrl from "../assets/pet/neck_gentleman_coat.webp";
-import neckLadyCapeletUrl from "../assets/pet/neck_lady_capelet.webp";
-import pawsLadyCuffsUrl from "../assets/pet/paws_lady_cuffs.webp";
-import tailLadyStarLaceUrl from "../assets/pet/tail_lady_star_lace.webp";
+export { PAPER_DOLL_ASSET_URLS };
 
 export type PaperDollPoseMode =
   | "sitting"
@@ -65,16 +60,6 @@ export interface PoseAnchorTable {
   pawRight?: PaperDollAnchor;
   tailRing?: PaperDollAnchor;
 }
-
-export const PAPER_DOLL_ASSET_URLS: Record<AccessoryAssetId, string> = {
-  hat_gentleman_red: hatGentlemanRedUrl,
-  hat_lady_rose: hatLadyRoseUrl,
-  eye_monocle: eyeMonocleUrl,
-  neck_gentleman_coat: neckGentlemanCoatUrl,
-  neck_lady_capelet: neckLadyCapeletUrl,
-  paws_lady_cuffs: pawsLadyCuffsUrl,
-  tail_lady_star_lace: tailLadyStarLaceUrl,
-};
 
 /**
  * Pixel-calibrated normalized anchor coordinates across all active poses.
@@ -253,7 +238,8 @@ export function resolvePaperDollPlacements(
 const accessoryImageCache = new Map<AccessoryAssetId, HTMLImageElement>();
 
 function getOrLoadAccessoryImg(assetId: AccessoryAssetId): HTMLImageElement | null {
-  if (typeof Image === "undefined") {
+  const url = PAPER_DOLL_ASSET_URLS[assetId];
+  if (!url || typeof Image === "undefined") {
     return null;
   }
   const cached = accessoryImageCache.get(assetId);
@@ -262,7 +248,7 @@ function getOrLoadAccessoryImg(assetId: AccessoryAssetId): HTMLImageElement | nu
   }
   const img = new Image();
   img.decoding = "async";
-  img.src = PAPER_DOLL_ASSET_URLS[assetId];
+  img.src = url;
   accessoryImageCache.set(assetId, img);
   return img;
 }
